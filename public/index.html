@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light">
+    <title>Machinery dashboard</title>
+    <link rel="stylesheet" href="/dashboard.css">
+    <script defer src="/dashboard.js"></script>
+</head>
+<body>
+    <header class="topbar">
+        <div class="container header-content">
+            <div>
+                <p class="eyebrow">OPC FOR MACHINERY</p>
+                <h1>Machines overview</h1>
+                <p class="subtitle">A read-only view of your connected machinery</p>
+            </div>
+            <div class="connection">
+                <span id="connection-status" class="status neutral">Connecting</span>
+                <span id="snapshot-time">Snapshot time unavailable</span>
+                <span id="fetch-time">Waiting for first refresh</span>
+            </div>
+        </div>
+    </header>
+    <main class="container">
+        <div id="errors" class="notice" role="status" hidden></div>
+        <div id="freshness-warning" class="notice" role="status" hidden></div>
+        <section aria-labelledby="fleet-heading">
+            <div class="section-header">
+                <div>
+                    <p class="eyebrow">FLEET</p>
+                    <h2 id="fleet-heading">Machines <span id="machine-count" class="count"></span></h2>
+                </div>
+                <label class="search">Search machines
+                    <input id="search" type="search" placeholder="Name, ID, manufacturer…" autocomplete="off">
+                </label>
+            </div>
+            <p id="machine-message" class="empty">Loading machines…</p>
+            <div id="machines" class="machine-grid"></div>
+        </section>
+    </main>
+    <dialog id="machine-dialog" aria-labelledby="detail-title">
+        <div class="dialog-header">
+            <div>
+                <p class="eyebrow">MACHINE DETAILS</p>
+                <h2 id="detail-title"></h2>
+                <p id="detail-node" class="muted node-id"></p>
+            </div>
+            <button id="close-dialog" class="close-button" type="button" aria-label="Close machine details">×</button>
+        </div>
+        <div id="detail-selection-warning" class="notice" role="status" hidden></div>
+        <div id="detail-content"></div>
+    </dialog>
+</body>
+</html>

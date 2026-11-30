@@ -32,6 +32,22 @@ available through a small read-only REST API.
 the server. Security (user auth beyond simple username/password, security policies, certificates) is
 explicitly out of scope — it is a demo/reference tool, not a hardened client.
 
+## Dashboard
+
+Open `http://localhost:3000/` after starting the client (Docker: `http://localhost:8080/`).
+The dashboard uses the same-origin REST API to show searchable machines, their spec-matched building
+blocks, components, process values, jobs and extensions (foreign/vendor candidates). Select a machine for details.
+Server-wide specification coverage remains available through `GET /coverage`.
+
+The dashboard polls every 10 seconds. It shows the last complete API fetch separately from the
+snapshot generation time; the snapshot is normally refreshed every `REFRESH_INTERVAL_MS` and its
+connection state reflects that snapshot, not necessarily the current connection. If a request fails,
+the dashboard warns that previously fetched data may be stale. It also warns if the snapshot is older
+than three configured refresh intervals (at least 30 seconds), or its freshness cannot be determined.
+Detail updates pause while their text is selected, then resume when the selection clears.
+Individual API requests can span different snapshots. Foreign monitoring values are read once and are
+not subscribed. Alarm objects are reported, but alarm events and state are not monitored.
+
 ## Why this is useful for end users
 
 This project is useful when you want a clear, ready-to-use view of machine data without manually
@@ -80,6 +96,9 @@ npm start
 
 `npm start` builds with `tsc` and runs the client. A reachable OPC UA server is required.
 After startup, check `output.json` in the current working directory (`OUTPUT_FILE` overrides the path).
+
+To run the dashboard regression tests, run `npm run build` followed by `node --test`. The browser
+test uses an installed Chromium-based browser (or `CHROME_PATH`) and skips if none is available.
 
 Startup prints discovery summaries like:
 
@@ -145,7 +164,7 @@ The snapshot has three top-level blocks:
 
 ```text
 {
-  "Server":    { Connected, Endpoint, ServerState, ServiceLevel, ServerStatus, NamespaceArray, ServerProfileArray, OperationalLimits },
+  "Server":    { SnapshotTime, SnapshotIntervalMs, Connected, Endpoint, ServerState, ServiceLevel, ServerStatus, NamespaceArray, ServerProfileArray, OperationalLimits },
   "Machinery": { "Machines": [ { NodeId, Attributes, References, Identification, Components, MachineryItemState,
                                  MachineryOperationMode, ProcessValues, ForeignMonitoringTypes, Jobs,
                                  ForeignJobCandidates, BuildingBlocks } ] },
@@ -159,6 +178,9 @@ feature appears on the server only as a spec-BrowseName-with-foreign-TypeDefinit
 `Coverage.ForeignTypes` lists every foreign TypeDefinition with its NodeId and namespace URI, so
 lookalikes such as MachineTool `MonitoringType [ns=5]` vs the 40001-1 `MonitoringType [ns=3]` are
 told apart.
+
+`Server.SnapshotTime` is the UTC time when the summary was generated, not the timestamp of every
+individual OPC UA value. `Server.SnapshotIntervalMs` is the configured snapshot refresh interval.
 
 > Note: this is the v2 output shape. The v1 top-level `Machines` list moved to `Machinery.Machines`
 > and the per-machine `Monitoring` key was renamed to `ProcessValues`.

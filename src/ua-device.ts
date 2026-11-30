@@ -415,6 +415,8 @@ export class OpcUaDeviceProxyClass {
         const coverage = buildCoverageReport(this.machines, this._machinesFolderNodeId)
         this._summery = {
             Server: {
+                SnapshotTime: new Date().toISOString(),
+                SnapshotIntervalMs: config.refreshIntervalMs,
                 Connected: this.isConnected(),
                 Endpoint: this.endpoint,
                 ServerState: this.serverState,

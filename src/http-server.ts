@@ -1,5 +1,6 @@
 import express, { Request, Response } from "express"
 import { Server } from "http"
+import { join } from "path"
 
 /*
  * Read-only REST view over the in-memory summary (the same object as output.json, Phase 6 v2 shape):
@@ -48,6 +49,8 @@ function sendError(response: Response, status: number, message: string) {
 
 export function startHttpServer(getData: () => OutputData, port = 3000): Server {
     const app = express()
+
+    app.use(express.static(join(__dirname, "public")))
 
     const readData = (response: Response): OutputData | null => {
         try {

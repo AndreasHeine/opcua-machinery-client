@@ -4,7 +4,7 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "build": "tsc",
+    "build": "tsc && node -e \"require('fs-extra').copySync('public', 'dst/src/public')\"",
     "update:node-opcua": "npx rimraf node_modules && npx -y npm-check-updates -u -f \"node-opcua*\" && npm install",
     "start": "npm run build && node dst/src/main.js",
     "start:prod": "node dst/src/main.js"
