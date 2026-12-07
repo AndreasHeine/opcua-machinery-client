@@ -1,9 +1,18 @@
 "use strict";
 
 const REFRESH_MS = 10000;
+/* Browser-only history limits: 15 last-message values per machine, 1000 fleet events. */
+const MAX_MESSAGE_HISTORY = 15;
+const MAX_EVENTS = 1000;
+const MAX_RENDERED_EVENTS = 150;
+/* Status enum values that are not an alarm condition (OPC 40001-2 §7.1 Table 25). */
+const NORMAL_STATUS_NAMES = ["NONE", "UNKNOWN", "WITHIN_TOLERANCE"];
 const state = {
     machines: null, server: null, selected: null, lastFetch: null,
-    detailPending: false,
+    detailPending: false, tab: "machines",
+    /* History kept in the browser only - never sent back to the API. */
+    messages: new Map(), conditions: new Map(), values: new Map(),
+    events: [], machineIds: new Set(), connected: null,
 };
 const byId = (id) => document.getElementById(id);
 const elements = {
@@ -13,7 +22,14 @@ const elements = {
     dialog: byId("machine-dialog"), detailTitle: byId("detail-title"), detailNode: byId("detail-node"),
     detail: byId("detail-content"), freshness: byId("freshness-warning"),
     detailSelection: byId("detail-selection-warning"),
+    alarms: byId("alarms"), alarmCount: byId("alarm-count"), alarmSelection: byId("alarm-selection-warning"),
+    events: byId("events"), eventCount: byId("event-count"), eventSelection: byId("event-selection-warning"),
 };
+const TABS = [
+    { key: "machines", tab: byId("tab-machines"), panel: byId("panel-machines") },
+    { key: "alarms", tab: byId("tab-alarms"), panel: byId("panel-alarms") },
+    { key: "events", tab: byId("tab-events"), panel: byId("panel-events") },
+];
 
 function node(tag, className, text) {
     const result = document.createElement(tag);
@@ -75,6 +91,10 @@ function showSelectionWarning() {
     const message = "Updates in this section are paused while text is selected. Clear the selection to resume.";
     elements.detailSelection.hidden = !state.detailPending;
     elements.detailSelection.textContent = state.detailPending ? message : "";
+    for (const [element, warning] of [[elements.alarms, elements.alarmSelection], [elements.events, elements.eventSelection]]) {
+        warning.hidden = !element.dataset.paused;
+        warning.textContent = element.dataset.paused ? message : "";
+    }
 }
 
 function section(parent, title) {
@@ -92,6 +112,283 @@ function blocksOf(machine) {
 function foreignCount(machine) {
     return (machine.BuildingBlocks?.Foreign?.length || 0) +
         (machine.ForeignMonitoringTypes?.length || 0) + (machine.ForeignJobCandidates?.length || 0);
+}
+
+function timeOf(at) {
+    const time = new Date(at);
+    return Number.isNaN(time.getTime()) ? "Not available" : time.toLocaleTimeString();
+}
+
+/* ---------- Last message history (browser-only, newest first, max 15 entries) ---------- */
+
+function lastMessageOf(machine) {
+    const blocks = machine.BuildingBlocks?.notifications || [];
+    const values = blocks.map((block) => block.Members?.LastMessage)
+        .filter((value) => value !== null && value !== undefined);
+    return values.length ? values.join(" · ") : null;
+}
+
+function messagesOf(machine) {
+    return state.messages.get(machine.NodeId) || [];
+}
+
+function observeLastMessage(machine, now) {
+    const value = lastMessageOf(machine);
+    if (value === null) return;
+    const entries = state.messages.get(machine.NodeId) || [];
+    const latest = entries[0];
+    if (latest && latest.Value === value) {
+        latest.Count += 1;
+        latest.SeenAt = now;
+        return;
+    }
+    entries.unshift({ Value: value, At: now, Count: 1 });
+    if (entries.length > MAX_MESSAGE_HISTORY) entries.length = MAX_MESSAGE_HISTORY;
+    state.messages.set(machine.NodeId, entries);
+    pushEvent({ At: now, Kind: "Last message", Machine: machine.NodeId, Detail: value });
+}
+
+function renderMessageHistory(parent, machine) {
+    const entries = messagesOf(machine);
+    if (!entries.length) {
+        parent.append(node("p", "muted", "No last message reported yet."));
+        return;
+    }
+    const list = node("ul", "history");
+    for (const entry of entries) {
+        const item = node("li");
+        item.append(
+            node("span", "history-time", timeOf(entry.At)),
+            node("span", "history-value", entry.Value),
+            node("span", "muted", entry.Count > 1 ? `seen ${entry.Count}× since ${timeOf(entry.SeenAt)}` : "unchanged"),
+        );
+        list.append(item);
+    }
+    parent.append(list);
+    parent.append(node("p", "muted", `Browser-only history of the last ${entries.length} of ${MAX_MESSAGE_HISTORY} message values.`));
+}
+
+/* ---------- Fleet events (browser-only, newest first, max 1000) ---------- */
+
+function pushEvent(event) {
+    state.events.unshift(event);
+    if (state.events.length > MAX_EVENTS) state.events.length = MAX_EVENTS;
+}
+
+/* ---------- Alarms and conditions (current state of every active alarm) ---------- */
+
+function statusName(status) {
+    if (!status) return null;
+    const raw = `${status.ValueName ?? status.displayName ?? ""}`;
+    return raw.split(" - ")[0].trim() || null;
+}
+
+function unitOf(processValue) {
+    const units = processValue.ActualValue?.EngineeringUnits;
+    return units?.displayName || units?.displayUnit || null;
+}
+
+function breachedLimit(processValue) {
+    const value = processValue.ActualValue?.Value?.Value;
+    if (typeof value !== "number" || !Number.isFinite(value)) return null;
+    const limits = processValue.Limits || {};
+    for (const [name, key] of [["HighHighLimit", "high-high"], ["HighLimit", "high"], ["LowLimit", "low"], ["LowLowLimit", "low-low"]]) {
+        const limit = limits[name];
+        if (typeof limit !== "number" || !Number.isFinite(limit)) continue;
+        if (key === "high-high" || key === "high") {
+            if (value > limit) return `${key === "high-high" ? "above HighHighLimit" : "above HighLimit"} (${limit})`;
+        } else if (value < limit) {
+            return `${key === "low-low" ? "below LowLowLimit" : "below LowLimit"} (${limit})`;
+        }
+    }
+    return null;
+}
+
+function alarmObjectState(alarm) {
+    const children = alarm.Children || [];
+    const triggered = children.filter((child) => child.Value === true);
+    const detail = children
+        .filter((child) => child.NodeClass === "Variable" && child.Value !== null && child.Value !== "")
+        .map((child) => `${child.BrowseName}: ${text(child.Value)}`)
+        .join(" · ");
+    return { Active: triggered.length > 0, Detail: detail || "No variable reported" };
+}
+
+function observeConditions(machine, now, seenKeys) {
+    for (const processValue of machine.ProcessValues || []) {
+        const status = processValue.Status;
+        const name = statusName(status);
+        const active = name !== null && !NORMAL_STATUS_NAMES.includes(name);
+        const key = `${machine.NodeId}|${processValue.NodeId}|status`;
+        seenKeys.add(key);
+        if (!active) {
+            const previous = state.conditions.get(key);
+            if (previous) {
+                pushEvent({ At: now, Kind: "Condition cleared", Machine: machine.NodeId, Detail: `${previous.Condition} → ${name ?? "normal"}` });
+                state.conditions.delete(key);
+            }
+            continue;
+        }
+        const previous = state.conditions.get(key);
+        if (previous === undefined || previous.Condition !== name) {
+            pushEvent({
+                At: now,
+                Kind: previous === undefined ? "Alarm active" : "Condition changed",
+                Machine: machine.NodeId,
+                Detail: `${nameOf(processValue)}: ${status.ValueName ?? name}`,
+            });
+        }
+        state.conditions.set(key, {
+            Machine: nameOf(machine), MachineNodeId: machine.NodeId, ProcessValue: nameOf(processValue),
+            Condition: name, ConditionText: status.ValueName ?? name,
+            Value: processValue.ActualValue?.Value?.Value, Unit: unitOf(processValue),
+            Limit: breachedLimit(processValue), Suppression: statusName(processValue.AlarmSuppression),
+            StatusCode: processValue.ActualValue?.Value?.StatusCode ?? status.StatusCode ?? null,
+            Since: previous?.Since ?? now, LastSeen: now, Count: (previous?.Count ?? 0) + 1,
+        });
+    }
+    for (const processValue of machine.ProcessValues || []) {
+        for (const alarm of processValue.Alarms || []) {
+            const { Active, Detail } = alarmObjectState(alarm);
+            const key = `${machine.NodeId}|${processValue.NodeId}|alarm|${alarm.NodeId}`;
+            seenKeys.add(key);
+            const previous = state.conditions.get(key);
+            if (Active) {
+                if (previous === undefined) {
+                    pushEvent({ At: now, Kind: "Alarm active", Machine: machine.NodeId, Detail: `${nameOf(processValue)}: ${alarm.BrowseName ?? nameOf(alarm)}` });
+                }
+                state.conditions.set(key, {
+                    Machine: nameOf(machine), MachineNodeId: machine.NodeId, ProcessValue: nameOf(processValue),
+                    Condition: alarm.BrowseName ?? nameOf(alarm), ConditionText: alarm.DisplayName ?? alarm.BrowseName ?? nameOf(alarm),
+                    Value: null, Unit: null, Limit: null, Suppression: statusName(processValue.AlarmSuppression),
+                    StatusCode: null, Detail, Since: previous?.Since ?? now, LastSeen: now, Count: (previous?.Count ?? 0) + 1,
+                });
+            } else if (previous) {
+                pushEvent({ At: now, Kind: "Condition cleared", Machine: machine.NodeId, Detail: `${nameOf(processValue)}: ${alarm.BrowseName ?? nameOf(alarm)}` });
+                state.conditions.delete(key);
+            }
+        }
+    }
+    /* Value changes of subscribed ProcessValues. */
+    for (const processValue of machine.ProcessValues || []) {
+        const actual = processValue.ActualValue?.Value;
+        if (actual === undefined || actual === null) continue;
+        const key = `${machine.NodeId}|${processValue.NodeId}|value`;
+        const previous = state.values.get(key);
+        if (previous !== undefined && previous !== actual.Value) {
+            pushEvent({
+                At: now, Kind: "Value change", Machine: machine.NodeId,
+                Detail: `${nameOf(processValue)}: ${text(previous)} → ${text(actual.Value)}${unitOf(processValue) ? ` ${unitOf(processValue)}` : ""}`,
+            });
+        }
+        state.values.set(key, actual.Value);
+    }
+}
+
+function renderTable(parent, columns, rows, emptyText) {
+    parent.replaceChildren();
+    if (!rows.length) {
+        parent.append(node("p", "muted", emptyText));
+        return;
+    }
+    const table = node("table");
+    const headRow = node("tr");
+    for (const column of columns) headRow.append(node("th", "", column.label));
+    const head = node("thead");
+    head.append(headRow);
+    const body = node("tbody");
+    for (const row of rows) {
+        const line = node("tr");
+        for (const column of columns) {
+            const cell = node("td", column.className?.(row) ?? "", column.value(row));
+            line.append(cell);
+        }
+        body.append(line);
+    }
+    table.append(head, body);
+    parent.append(table);
+}
+
+const conditionColumns = [
+    { label: "Machine", value: (row) => row.Machine },
+    { label: "Process value", value: (row) => row.ProcessValue },
+    { label: "Condition", value: (row) => row.ConditionText, className: () => "state-active" },
+    { label: "Current value", value: (row) => `${text(row.Value)}${row.Unit ? ` ${row.Unit}` : ""}` },
+    { label: "Limit breach", value: (row) => row.Limit ?? "Not applicable" },
+    { label: "Suppression", value: (row) => row.Suppression ?? "Not available" },
+    { label: "Status code", value: (row) => row.StatusCode ?? "Not available" },
+    { label: "Detail", value: (row) => row.Detail ?? "Not applicable" },
+    { label: "Active since", value: (row) => timeOf(row.Since) },
+    { label: "Observations", value: (row) => `${row.Count}` },
+];
+
+const eventColumns = [
+    { label: "Time", value: (row) => timeOf(row.At) },
+    { label: "Type", value: (row) => row.Kind, className: (row) => (row.Kind === "Alarm active" ? "state-active" : row.Kind === "Condition cleared" ? "state-clear" : "") },
+    { label: "Machine", value: (row) => row.Machine ?? "Server" },
+    { label: "Detail", value: (row) => row.Detail ?? "" },
+];
+
+function renderAlarms() {
+    if (hasSelectionWithin(elements.alarms)) {
+        elements.alarms.dataset.paused = "true";
+        showSelectionWarning();
+        return;
+    }
+    delete elements.alarms.dataset.paused;
+    showSelectionWarning();
+    const rows = Array.from(state.conditions.values()).sort((a, b) => b.LastSeen - a.LastSeen);
+    elements.alarmCount.textContent = `(${rows.length})`;
+    renderTable(elements.alarms, conditionColumns, rows, "No alarm or deviation condition is active in the current snapshot.");
+}
+
+function renderEvents() {
+    if (hasSelectionWithin(elements.events)) {
+        elements.events.dataset.paused = "true";
+        showSelectionWarning();
+        return;
+    }
+    delete elements.events.dataset.paused;
+    showSelectionWarning();
+    const rows = state.events.slice(0, MAX_RENDERED_EVENTS);
+    elements.eventCount.textContent = `(${state.events.length}${state.events.length > rows.length ? ` of ${MAX_EVENTS} kept` : ""})`;
+    renderTable(elements.events, eventColumns, rows, "No events observed yet - the dashboard records changes as it polls the API.");
+}
+
+function observeSnapshot(machines, server, now) {
+    const ids = new Set(machines.map((machine) => machine.NodeId));
+    for (const id of state.machineIds) {
+        if (!ids.has(id)) pushEvent({ At: now, Kind: "Machine removed", Machine: id });
+    }
+    for (const id of ids) {
+        if (!state.machineIds.has(id)) pushEvent({ At: now, Kind: "Machine added", Machine: id });
+    }
+    state.machineIds = ids;
+    const connected = Boolean(server?.Connected);
+    if (state.connected !== null && state.connected !== connected) {
+        pushEvent({ At: now, Kind: "Connection", Detail: connected ? "connected" : "disconnected" });
+    }
+    state.connected = connected;
+
+    const seenKeys = new Set();
+    for (const machine of machines) {
+        observeLastMessage(machine, now);
+        observeConditions(machine, now, seenKeys);
+    }
+    for (const key of Array.from(state.conditions.keys())) {
+        if (!seenKeys.has(key)) {
+            const condition = state.conditions.get(key);
+            pushEvent({ At: now, Kind: "Condition cleared", Machine: condition.MachineNodeId, Detail: `${condition.ProcessValue}: ${condition.Condition}` });
+            state.conditions.delete(key);
+        }
+    }
+    /* Drop history of machines that no longer exist. */
+    for (const id of Array.from(state.messages.keys())) {
+        if (!ids.has(id)) state.messages.delete(id);
+    }
+    for (const key of Array.from(state.values.keys())) {
+        if (!ids.has(key.split("|")[0])) state.values.delete(key);
+    }
 }
 
 function renderMachines() {
@@ -130,6 +427,13 @@ function renderMachines() {
             const count = foreignCount(machine);
             badges.append(node("span", "badge foreign", `${count} ${count === 1 ? "extension" : "extensions"}`));
         }
+        const messages = messagesOf(machine);
+        const lastMessage = node("p", "muted last-message");
+        lastMessage.append(
+            node("span", "label", "Last message"),
+            node("span", "value", messages.length ? messages[0].Value : lastMessageOf(machine) ?? "Not available"),
+        );
+        if (messages.length > 1) lastMessage.append(node("span", "muted", ` · ${messages.length} of ${MAX_MESSAGE_HISTORY} in history`));
         const summary = node("p", "muted card-summary", `${(machine.ProcessValues || []).length} process values · ${(machine.Jobs || []).length} job management`);
         const button = node("button", "detail-button", "View details");
         button.type = "button";
@@ -139,7 +443,7 @@ function renderMachines() {
             renderDetail();
             elements.dialog.showModal();
         });
-        card.append(header, meta, blockLabel, badges, summary, button);
+        card.append(header, meta, blockLabel, badges, lastMessage, summary, button);
         elements.machines.append(card);
     }
     if (activeNode) {
@@ -188,6 +492,9 @@ function renderDetail() {
     elements.detailNode.textContent = text(machine.NodeId);
     const identification = section(elements.detail, "Identification");
     listValues(identification, machine.Identification);
+
+    const messages = section(elements.detail, `Last message history (${messagesOf(machine).length})`);
+    renderMessageHistory(messages, machine);
 
     const components = section(elements.detail, `Components (${(machine.Components || []).length} direct)`);
     if (machine.Components?.length) renderComponents(components, machine.Components);
@@ -358,14 +665,51 @@ async function refresh() {
     if (!errors.length) state.lastFetch = new Date();
     elements.errors.hidden = errors.length === 0;
     elements.errors.textContent = errors.length ? `Some data could not be refreshed. Previously fetched data may be stale.\n${errors.join("\n")}` : "";
-    if (state.machines) renderMachines();
-    else elements.message.textContent = "Machines could not be loaded.";
+    if (state.machines) {
+        observeSnapshot(state.machines, state.server, Date.now());
+        renderMachines();
+        renderAlarms();
+        renderEvents();
+    } else {
+        elements.message.textContent = "Machines could not be loaded.";
+    }
     if (elements.dialog.open) renderDetail();
     renderServer();
     setTimeout(refresh, REFRESH_MS);
 }
 
 elements.search.addEventListener("input", renderMachines);
+
+/* Tabs: Machines / Alarms and conditions / Events. Hidden panels are still updated by refresh(). */
+function activateTab(key, focusPanel = true) {
+    state.tab = key;
+    for (const tab of TABS) {
+        const active = tab.key === key;
+        tab.tab.setAttribute("aria-selected", String(active));
+        tab.tab.tabIndex = active ? 0 : -1;
+        tab.panel.hidden = !active;
+        if (active && focusPanel) tab.panel.focus();
+    }
+    showSelectionWarning();
+    if (key === "alarms") renderAlarms();
+    else if (key === "events") renderEvents();
+    else renderMachines();
+}
+
+for (const tab of TABS) {
+    tab.tab.addEventListener("click", () => activateTab(tab.key, false));
+    tab.tab.addEventListener("keydown", (event) => {
+        const index = TABS.findIndex((candidate) => candidate.key === tab.key);
+        const next = event.key === "ArrowRight" ? TABS[(index + 1) % TABS.length]
+            : event.key === "ArrowLeft" ? TABS[(index - 1 + TABS.length) % TABS.length]
+                : null;
+        if (!next) return;
+        event.preventDefault();
+        activateTab(next.key);
+        next.tab.focus();
+    });
+}
+
 byId("close-dialog").addEventListener("click", () => elements.dialog.close());
 elements.dialog.addEventListener("close", () => {
     const selected = state.selected;
@@ -374,10 +718,20 @@ elements.dialog.addEventListener("close", () => {
     showSelectionWarning();
     if (document.activeElement === document.body || elements.dialog.contains(document.activeElement)) {
         const button = Array.from(elements.machines.querySelectorAll("button")).find((item) => item.dataset.machineId === selected);
-        (button || elements.search).focus();
+        if (button) button.focus();
+        else if (state.tab === "machines") elements.search.focus();
+        else byId(`tab-${state.tab}`).focus();
     }
 });
 document.addEventListener("selectionchange", () => {
     if (state.detailPending && elements.dialog.open && !hasSelectionWithin(elements.detail)) renderDetail();
+    for (const element of [elements.alarms, elements.events]) {
+        if (element.dataset.paused && !hasSelectionWithin(element)) {
+            delete element.dataset.paused;
+            showSelectionWarning();
+            if (element === elements.alarms) renderAlarms();
+            else renderEvents();
+        }
+    }
 });
 refresh();

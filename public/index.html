@@ -26,7 +26,12 @@
     <main class="container">
         <div id="errors" class="notice" role="status" hidden></div>
         <div id="freshness-warning" class="notice" role="status" hidden></div>
-        <section aria-labelledby="fleet-heading">
+        <div class="tabs" role="tablist" aria-label="Dashboard views">
+            <button id="tab-machines" class="tab" type="button" role="tab" aria-controls="panel-machines" aria-selected="true">Machines</button>
+            <button id="tab-alarms" class="tab" type="button" role="tab" aria-controls="panel-alarms" aria-selected="false" tabindex="-1">Alarms and conditions</button>
+            <button id="tab-events" class="tab" type="button" role="tab" aria-controls="panel-events" aria-selected="false" tabindex="-1">Events</button>
+        </div>
+        <section id="panel-machines" class="tab-panel" role="tabpanel" aria-labelledby="tab-machines" tabindex="0">
             <div class="section-header">
                 <div>
                     <p class="eyebrow">FLEET</p>
@@ -38,6 +43,30 @@
             </div>
             <p id="machine-message" class="empty">Loading machines…</p>
             <div id="machines" class="machine-grid"></div>
+        </section>
+        <section id="panel-alarms" class="tab-panel" role="tabpanel" aria-labelledby="tab-alarms" tabindex="0" hidden>
+            <div class="section-header">
+                <div>
+                    <p class="eyebrow">FLEET</p>
+                    <h2 id="alarms-heading">Alarms and conditions <span id="alarm-count" class="count"></span></h2>
+                    <p class="muted">Read-only view of every active alarm and deviation condition across all machines</p>
+                </div>
+                <span class="badge readonly">Read-only</span>
+            </div>
+            <div id="alarm-selection-warning" class="notice" role="status" hidden></div>
+            <div id="alarms" class="table-wrap"></div>
+        </section>
+        <section id="panel-events" class="tab-panel" role="tabpanel" aria-labelledby="tab-events" tabindex="0" hidden>
+            <div class="section-header">
+                <div>
+                    <p class="eyebrow">FLEET</p>
+                    <h2 id="events-heading">Event overview <span id="event-count" class="count"></span></h2>
+                    <p class="muted">Last events observed by the dashboard in this browser session - alarms, conditions, value and message changes</p>
+                </div>
+                <span class="badge readonly">Read-only</span>
+            </div>
+            <div id="event-selection-warning" class="notice" role="status" hidden></div>
+            <div id="events" class="table-wrap"></div>
         </section>
     </main>
     <dialog id="machine-dialog" aria-labelledby="detail-title">

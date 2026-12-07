@@ -42,6 +42,29 @@ button { font: inherit; cursor: pointer; }
 .detail-button:hover { background: #e8f7f4; }
 .card-summary { margin: 14px 0; }
 .empty { color: #657887; padding: 20px 0; }
+.badge.readonly { background: #e9eef1; color: #526977; }
+.table-wrap { overflow: auto; max-height: 460px; background: white; border: 1px solid #e4ebee; border-radius: 10px; }
+.table-wrap .muted { padding: 16px; }
+.tabs { display: flex; flex-wrap: wrap; gap: 6px; border-bottom: 1px solid #dfe7ea; margin-top: 30px; }
+.tab { background: transparent; border: 1px solid transparent; border-bottom: 0; border-radius: 7px 7px 0 0; padding: 9px 14px; font-weight: 650; color: #526977; }
+.tab:hover { color: #087a79; background: #e8f7f4; }
+.tab[aria-selected="true"] { background: white; border-color: #dfe7ea; color: #087a79; box-shadow: inset 0 2px 0 #087a79; }
+.tab-panel { border: 1px solid #dfe7ea; border-top: 0; border-radius: 0 0 10px 10px; background: white; padding: 20px; }
+.tab-panel { margin-top: 0; }
+.tab-panel .table-wrap { border: 1px solid #e4ebee; }
+.table-wrap .muted { padding: 16px; }
+table { width: 100%; border-collapse: collapse; font-size: .84rem; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid #e4ebee; overflow-wrap: anywhere; vertical-align: top; }
+th { position: sticky; top: 0; background: #f7fafb; color: #758794; font-size: .72rem; font-weight: 700; letter-spacing: .06em; }
+tbody tr:last-child td { border-bottom: 0; }
+td.state-active { color: #a3342e; font-weight: 650; }
+td.state-clear { color: #176957; }
+.last-message { margin: 14px 0 0; }
+.history { list-style: none; margin: 10px 0; padding: 0; display: grid; gap: 7px; }
+.history li { display: grid; grid-template-columns: minmax(74px, auto) 1fr; gap: 4px 12px; font-size: .85rem; }
+.history-time { color: #758794; font-size: .78rem; }
+.history-value { overflow-wrap: anywhere; }
+.history li .muted { grid-column: 2; font-size: .78rem; }
 .notice { background: #fff1dc; border: 1px solid #f1d2a3; color: #754d11; padding: 12px 15px; border-radius: 7px; margin-top: 22px; white-space: pre-line; }
 details { border-inline-start: 2px solid transparent; padding-inline-start: .5rem; }
 details[open] { border-inline-start-color: #75b8ac; background: #f6faf9; }

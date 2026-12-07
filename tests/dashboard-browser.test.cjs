@@ -186,6 +186,70 @@ test("dashboard preserves interactions and reports snapshot and job quality", {
         const open = await evaluate(`refresh().then(() => [...document.querySelectorAll('#detail-content details')]
             .filter(x => x.open).map(x => x.querySelector('summary').textContent))`);
         assert.deepEqual(open, ["itemState: First"]);
+        await evaluate("document.querySelector('#machine-dialog').close()");
+
+        /* Last message history: browser-only, newest first, capped at 15 entries. */
+        const jobMachine = data.Machinery.Machines[0];
+        jobMachine.BuildingBlocks.notifications = [
+            { NodeId: "notifications", BrowseName: "Notifications", Members: { LastMessage: "MachineryItemState=Executing" } },
+        ];
+        await evaluate("refresh()");
+        assert.match(await evaluate("document.querySelector('[data-machine-id=\"job-machine\"]').closest('.card').innerText"), /MachineryItemState=Executing/);
+        jobMachine.BuildingBlocks.notifications[0].Members.LastMessage = "MachineryItemState=NotExecuting";
+        await evaluate("refresh()");
+        assert.match(await evaluate("document.querySelector('[data-machine-id=\"job-machine\"]').closest('.card').innerText"), /2 of 15 in history/);
+        assert.equal(await evaluate("state.messages.get('job-machine').map(x => x.Value).join('|')"), "MachineryItemState=NotExecuting|MachineryItemState=Executing");
+
+        await evaluate("document.querySelector('[data-machine-id=\"job-machine\"]').click()");
+        assert.match(await evaluate("document.querySelector('#detail-content').innerText"), /Last message history \(2\)/);
+        await evaluate("document.querySelector('#machine-dialog').close()");
+
+        for (let index = 0; index < 20; index++) {
+            jobMachine.BuildingBlocks.notifications[0].Members.LastMessage = `Message ${index}`;
+            await evaluate("refresh()");
+        }
+        assert.equal(await evaluate("state.messages.get('job-machine').length"), 15);
+        assert.equal(await evaluate("state.messages.get('job-machine')[0].Value"), "Message 19");
+
+        /* Alarms and conditions: current state of every active alarm across the fleet. */
+        jobMachine.ProcessValues = [{
+            NodeId: "pv-temperature", Attributes: { DisplayName: "Temperature" },
+            ActualValue: { Value: { Value: 95, StatusCode: "Good" }, EngineeringUnits: { displayName: "°C" } },
+            Limits: { HighLimit: 90 }, Status: { ValueName: "ABOVE_HIGH_LIMIT - Value is above HighLimit", StatusCode: "Good" },
+            AlarmSuppression: { ValueName: "NONE - no suppression" }, Alarms: [],
+        }];
+        await evaluate("refresh()");
+        assert.equal(await evaluate("document.querySelector('#alarm-count').textContent"), "(1)");
+        assert.equal(await evaluate("document.querySelector('#panel-machines').hidden"), false);
+        assert.equal(await evaluate("document.querySelector('#panel-alarms').hidden"), true);
+        assert.equal(await evaluate("document.querySelector('#tab-alarms').getAttribute('aria-selected')"), "false");
+
+        await evaluate("document.querySelector('#tab-alarms').click()");
+        assert.equal(await evaluate("document.querySelector('#tab-alarms').getAttribute('aria-selected')"), "true");
+        assert.equal(await evaluate("document.querySelector('#panel-machines').hidden"), true);
+        assert.equal(await evaluate("[...document.querySelectorAll('.tab-panel')].filter(x => !x.hidden).length"), 1);
+        const alarmText = await evaluate("document.querySelector('#alarms').innerText");
+        assert.match(alarmText, /ABOVE_HIGH_LIMIT/);
+        assert.match(alarmText, /above HighLimit \(90\)/);
+        assert.match(alarmText, /Temperature/);
+
+        await evaluate("document.querySelector('#tab-events').click()");
+        assert.match(await evaluate("document.querySelector('#events').innerText"), /Alarm active.*Temperature: ABOVE_HIGH_LIMIT/);
+
+        jobMachine.ProcessValues[0].ActualValue.Value.Value = 120;
+        assert.match(await evaluate("refresh().then(() => document.querySelector('#events').innerText)"), /Value change.*Temperature: 95 → 120 °C/);
+
+        jobMachine.ProcessValues[0].Status.ValueName = "WITHIN_TOLERANCE - Value is in tolerance";
+        await evaluate("refresh()");
+        assert.equal(await evaluate("document.querySelector('#alarm-count').textContent"), "(0)");
+        await evaluate("document.querySelector('#tab-events').click()");
+        assert.match(await evaluate("document.querySelector('#events').innerText"), /Condition cleared/);
+
+        await evaluate("document.querySelector('#tab-machines').click()");
+        assert.equal(await evaluate("document.querySelector('#panel-machines').hidden"), false);
+        assert.equal(await evaluate("document.querySelectorAll('#panel-machines .card').length"), 2);
+        assert.match(await evaluate("document.querySelector('#panel-machines').innerText"), /Message 19/);
+        assert.ok(await evaluate("state.events.length <= 1000"));
     } finally {
         if (send) await send("Browser.close").catch(() => {});
         let timeout;

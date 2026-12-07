@@ -48,6 +48,23 @@ Detail updates pause while their text is selected, then resume when the selectio
 Individual API requests can span different snapshots. Foreign monitoring values are read once and are
 not subscribed. Alarm objects are reported, but alarm events and state are not monitored.
 
+Two fleet-wide, read-only tables share the page with the machine list as tabs (Machines, Alarms and
+conditions, Events). Only the selected tab is visible; the hidden ones keep updating from each poll.
+
+- **Alarms and conditions** - the current state of every active alarm condition across all machines:
+  machine, process value, the `Status` enum condition (e.g. `ABOVE_HIGH_LIMIT`), current value and unit,
+  which limit is breached, `AlarmSuppression`, status code, how long it has been active and how many
+  snapshots reported it. `NONE`, `UNKNOWN` and `WITHIN_TOLERANCE` are not counted as active. Reported
+  alarm Objects (`DeviationAlarm` / `LimitAlarm`) appear as rows as well.
+- **Event overview** - the last observed changes, newest first: alarm active / condition changed /
+  condition cleared, process value changes, last message changes, machines added or removed and
+  connection changes.
+
+Both histories live in the browser only (they are never sent back to the API) and survive page
+reload only for the current session. Each machine card and its detail dialog also show the last
+message history: up to 15 distinct `Notifications.LastMessage` values, newest first, with the time
+each value was first seen and how many snapshots repeated it.
+
 ## Why this is useful for end users
 
 This project is useful when you want a clear, ready-to-use view of machine data without manually
