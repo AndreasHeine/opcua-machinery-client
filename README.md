@@ -56,9 +56,12 @@ conditions, Events). Only the selected tab is visible; the hidden ones keep upda
   which limit is breached, `AlarmSuppression`, status code, how long it has been active and how many
   snapshots reported it. `NONE`, `UNKNOWN` and `WITHIN_TOLERANCE` are not counted as active. Reported
   alarm Objects (`DeviationAlarm` / `LimitAlarm`) appear as rows as well.
-- **Event overview** - the last observed changes, newest first: alarm active / condition changed /
-  condition cleared, process value changes, last message changes, machines added or removed and
-  connection changes.
+- **Event overview** - the last observed changes, newest first. The Type column uses OPC UA terms:
+  `Condition active` / `Condition state changed` / `Condition inactive` (A&C condition state
+  transitions), `DataChange` (process value changes), `Last message`, `Address space changed`
+  (machines added or removed) and `Session` (connection changes). All types are derived by the
+  browser from API snapshots - hover a Type for the exact meaning - not replayed server
+  notifications; the client subscribes to DataChange (variables) only.
 
 Both histories live in the browser only (they are never sent back to the API) and survive page
 reload only for the current session. Each machine card and its detail dialog also show the last

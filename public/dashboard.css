@@ -59,6 +59,11 @@ th { position: sticky; top: 0; background: #f7fafb; color: #758794; font-size: .
 tbody tr:last-child td { border-bottom: 0; }
 td.state-active { color: #a3342e; font-weight: 650; }
 td.state-clear { color: #176957; }
+td.type-condition { color: #865800; font-weight: 650; }
+td.type-data, td.type-session { color: #526977; }
+td.type-message { color: #1f5d8c; }
+td.type-discovery { color: #5b3a8e; font-weight: 650; }
+td[title] { cursor: help; }
 .last-message { margin: 14px 0 0; }
 .history { list-style: none; margin: 10px 0; padding: 0; display: grid; gap: 7px; }
 .history li { display: grid; grid-template-columns: minmax(74px, auto) 1fr; gap: 4px 12px; font-size: .85rem; }

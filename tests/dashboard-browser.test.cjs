@@ -234,16 +234,16 @@ test("dashboard preserves interactions and reports snapshot and job quality", {
         assert.match(alarmText, /Temperature/);
 
         await evaluate("document.querySelector('#tab-events').click()");
-        assert.match(await evaluate("document.querySelector('#events').innerText"), /Alarm active.*Temperature: ABOVE_HIGH_LIMIT/);
+        assert.match(await evaluate("document.querySelector('#events').innerText"), /Condition active.*Temperature: ABOVE_HIGH_LIMIT/);
 
         jobMachine.ProcessValues[0].ActualValue.Value.Value = 120;
-        assert.match(await evaluate("refresh().then(() => document.querySelector('#events').innerText)"), /Value change.*Temperature: 95 → 120 °C/);
+        assert.match(await evaluate("refresh().then(() => document.querySelector('#events').innerText)"), /DataChange.*Temperature: 95 → 120 °C/);
 
         jobMachine.ProcessValues[0].Status.ValueName = "WITHIN_TOLERANCE - Value is in tolerance";
         await evaluate("refresh()");
         assert.equal(await evaluate("document.querySelector('#alarm-count').textContent"), "(0)");
         await evaluate("document.querySelector('#tab-events').click()");
-        assert.match(await evaluate("document.querySelector('#events').innerText"), /Condition cleared/);
+        assert.match(await evaluate("document.querySelector('#events').innerText"), /Condition inactive/);
 
         await evaluate("document.querySelector('#tab-machines').click()");
         assert.equal(await evaluate("document.querySelector('#panel-machines').hidden"), false);
