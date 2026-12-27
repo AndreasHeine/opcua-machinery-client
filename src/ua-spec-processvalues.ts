@@ -356,9 +356,6 @@ export const PROCESS_VALUE_DEVIATION_SENSITIVITY_ENUMS: Record<number, string> =
     2: "ROUGH - large tolerances",
 };
 
-/* EngineeringUnits of PercentageValue / percentage limits are fixed (OPC 40001-2 7.1). */
-export const PERCENTAGE_UNIT = { namespaceUri: "http://www.opcfoundation.org/UA/units/un/cefact", unitId: 20529, displayName: "%", displayUnit: "percent" };
-
 /*
  * 40001-2 7.1 Table 1: DefaultInstanceBrowseName of ProcessValueType is 'ProcessValue'. Vendor
  * process-value lookalikes on the demo server use 'ProcessValue_1' / 'ProcessValue_2' as direct

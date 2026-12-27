@@ -303,14 +303,6 @@ export const STATE_TABLES: Partial<Record<BuildingBlockKey, SpecState[]>> = {
     ],
 };
 
-/* Identification properties expected from §8.3 / §8.4 / §8.5 (nameplate interfaces). */
-export const IDENTIFICATION_PROPERTIES = [
-    "Manufacturer", "ManufacturerUri", "ProductCode", "Model", "HardwareRevision", "RevisionCounter",
-    "SoftwareRevision", "DeviceManual", "DeviceClass", "SerialNumber", "ProductInstanceUri",
-    "RevisionId", "Id", "YearOfConstruction", "MonthOfConstruction", "DeviceRevision",
-    "InitialOperationDate", "AssetId", "ComponentName", "Location", "DeviceHealth", "DeviceStatus",
-];
-
 /* Cross-block lookups used by the generic block discovery in ua-machine.ts. */
 export const ALL_BLOCK_TYPE_REFS: TypeRef[] = BUILDING_BLOCKS.flatMap((block) => block.typeRefs);
 
@@ -322,23 +314,27 @@ export function findBuildingBlockByBrowseName(browseName: string): BuildingBlock
     return BUILDING_BLOCKS.find((block) => block.candidates.includes(browseName))
 }
 
-/* Core-server NodeIds read for the Server section (OPC 10000-4). */
+/*
+ * Core-server NodeIds read for the Server section (OPC 10000-4).
+ * Canonical `ns=0;i=...` strings - the form NodeId.toString() produces - so they work as-is for
+ * reads/monitoring AND compare equal to monitored-item NodeIds in routing/skip logic.
+ */
 export const SERVER_NODE_IDS = {
-    serverStatus: "i=2256",
-    serverStatusState: "i=2259",
-    serverStatusStartTime: "i=2257",
-    serviceLevel: "i=2267",
-    namespaceArray: "i=2255",
-    serverCapabilitiesProfileArray: "i=2269",
-    maxSubscriptionsPerSession: "i=24098",
-    maxMonitoredItemsPerSubscription: "i=24104",
-    maxMonitoredItemsPerCall: "i=11714",
-    maxNodesPerMethodCall: "i=11709",
-    maxNodesPerRead: "i=11705",
-    maxNodesPerBrowse: "i=11704",
-    maxNodesPerTranslateBrowsePathsToNodeIds: "i=11712",
-    maxNodesPerRegisterNodes: "i=11706",
-    maxNodesPerWrite: "i=11707",
+    serverStatus: "ns=0;i=2256",
+    serverStatusState: "ns=0;i=2259",
+    serverStatusStartTime: "ns=0;i=2257",
+    serviceLevel: "ns=0;i=2267",
+    namespaceArray: "ns=0;i=2255",
+    serverCapabilitiesProfileArray: "ns=0;i=2269",
+    maxSubscriptionsPerSession: "ns=0;i=24098",
+    maxMonitoredItemsPerSubscription: "ns=0;i=24104",
+    maxMonitoredItemsPerCall: "ns=0;i=11714",
+    maxNodesPerMethodCall: "ns=0;i=11709",
+    maxNodesPerRead: "ns=0;i=11705",
+    maxNodesPerBrowse: "ns=0;i=11704",
+    maxNodesPerTranslateBrowsePathsToNodeIds: "ns=0;i=11712",
+    maxNodesPerRegisterNodes: "ns=0;i=11706",
+    maxNodesPerWrite: "ns=0;i=11707",
 };
 
 export type FeatureSpec = { id: string; spec: string; title: string };

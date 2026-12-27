@@ -1,4 +1,4 @@
-import { CORE_TYPES, TypeRef } from "./ua-spec";
+import { TypeRef } from "./ua-spec";
 
 /*
  * OPC 40001-3 Machinery Job Management - registry (read-only view).
@@ -126,28 +126,9 @@ export const JOB_ORDER_RESULTS_MEMBERS = {
     generatesEvent: JOB_TYPES.isa95JobOrderStatusEventType,
 };
 
-/*
- * JobOrderList / JobOrderResponseList entries are ISA-95 structures.
- * Field lists per OPC 10031-4 6.3.3 / 6.3.4 / 6.3.5 - decoding is tolerant: whatever the server
- * actually exposes is reported, the declared field list is only used to label the coverage report.
- */
-export const JOB_ORDER_DATA_FIELDS = [
-    "JobOrderID", "PreviousJobOrderID", "WorkMasterID", "MaterialClassID", "MaterialDefinitionID",
-    "EquipmentID", "PhysicalAssetID", "PersonnelID", "OrderNumber", "OrderPriority", "Duration",
-    "EarliestStart_date", "LatestEnd_date", "JobOrderQuantity", "JobOrderQuantityUOM",
-    "JobOrderReworkCount", "JobOrderScrapCount", "Description",
-];
-
-export const JOB_ORDER_STATE_FIELDS = ["JobOrderState", "SubState", "Progress", "StateErrorMessage"];
-
-export const JOB_RESPONSE_FIELDS = ["JobOrderID", "JobResponseID", "JobState", "Result", "Message"];
-
 /* Types that identify the JobManagement AddIn when discovered under MachineryBuildingBlocks. */
 export const JOB_MANAGEMENT_TYPE_REFS: TypeRef[] = [
     JOB_TYPES.jobManagementType,
     JOB_TYPES.isa95JobOrderReceiverObjectType,
     JOB_TYPES.isa95JobResponseProviderObjectType,
 ];
-
-/* Core types JobManagement chains can end in (used only to explain foreign types in logs). */
-export const JOB_BASE_TYPE_REFS: TypeRef[] = [CORE_TYPES.baseObjectType];
