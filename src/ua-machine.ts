@@ -218,6 +218,8 @@ export class UaMachineryMachine {
      * lookup instead of a wrong value.
      */
     notify(nodeId: string, dataValue: DataValue) {
+        /* valueless DataChange (Value field omitted) - nothing to apply, see the guard in ua-device.ts */
+        if (dataValue.value === null) return
         const value = normalizeValue(dataValue.value.value)
         if (nodeId === this.itemStateNodeId) {
             this.itemState = UaMachineryMachine.stateTextOf(value)

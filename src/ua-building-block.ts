@@ -177,6 +177,8 @@ export class UaBuildingBlock {
     }
 
     notify(nodeId: string, dataValue: DataValue) {
+        /* valueless DataChange (Value field omitted) - nothing to apply, see the guard in ua-device.ts */
+        if (dataValue.value === null) return
         const value = normalizeValue(dataValue.value.value)
         if (nodeId === this.currentStateNodeId) {
             this.currentState = UaBuildingBlock.stateTextOf(value)

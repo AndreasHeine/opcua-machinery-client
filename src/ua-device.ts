@@ -345,6 +345,16 @@ export class OpcUaDeviceProxyClass {
             })
             monitoredItem.on("changed", (dataValue: DataValue) => {
                 const nodeId = monitoredItem.itemToMonitor.nodeId.toString()
+                /*
+                 * A DataChange may omit the Value field entirely (OPC 10000-4 makes DataValue.Value
+                 * optional); node-opcua then delivers dataValue.value === null. Such a notification
+                 * carries no value to apply - skip it instead of throwing (node-opcua would only log
+                 * a W28 warning, and the whole fan-out for that notification would be lost).
+                 */
+                if (dataValue.value === null) {
+                    log.debug(`OPC UA Client: DataChange for NodeId='${nodeId}' has no value - ignored`)
+                    return
+                }
                 switch (nodeId) {
                     case "ns=0;i=2256":
                     case "i=2256":
