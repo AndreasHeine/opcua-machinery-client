@@ -64,6 +64,12 @@ td.type-data, td.type-session { color: #526977; }
 td.type-message { color: #1f5d8c; }
 td.type-discovery { color: #5b3a8e; font-weight: 650; }
 td[title] { cursor: help; }
+.server-details { margin: 0 0 18px; }
+.server-details > summary { cursor: pointer; font-weight: 650; color: #087a79; font-size: .85rem; }
+.server-info { margin-top: 10px; }
+.server-info dl { display: grid; grid-template-columns: max-content 1fr; gap: 3px 16px; margin: 0; }
+.server-info dt { color: #758794; font-weight: 600; font-size: .8rem; }
+.server-info dd { margin: 0; overflow-wrap: anywhere; font-size: .84rem; }
 .last-message { margin: 14px 0 0; }
 .history { list-style: none; margin: 10px 0; padding: 0; display: grid; gap: 7px; }
 .history li { display: grid; grid-template-columns: minmax(74px, auto) 1fr; gap: 4px 12px; font-size: .85rem; }

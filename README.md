@@ -44,7 +44,9 @@ snapshot generation time; the snapshot is normally refreshed every `REFRESH_INTE
 connection state reflects that snapshot, not necessarily the current connection. If a request fails,
 the dashboard warns that previously fetched data may be stale. It also warns if the snapshot is older
 than three configured refresh intervals (at least 30 seconds), or its freshness cannot be determined.
-Detail updates pause while their text is selected, then resume when the selection clears.
+A collapsible Server details block shows the endpoint, server state, service level, server build info
+and operational limits from `/server`. Detail updates pause while their text is selected, then resume
+when the selection clears.
 Individual API requests can span different snapshots. Foreign monitoring values are read once and are
 not subscribed. Alarm objects are reported, but alarm events and state are not monitored.
 
