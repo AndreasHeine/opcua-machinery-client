@@ -162,7 +162,7 @@ export class OpcUaDeviceProxyClass {
     private deviceLimits: Map<string, any> = new Map()
     private foundMachines: Set<string> = new Set<string>()
     private machines: Map<string, UaMachineryMachine> = new Map()
-    private _summery: object = Object.create({})
+    private _summery: object = {}
     private _relatedNodeIdMap: Map<string, UaMachineryMachine | UaMachineryComponent | UaProcessValue> = new Map()
     /* owning Machine per related NodeId - model changes re-discover a whole Machine, not one model */
     private _owningMachineByNodeId: Map<string, UaMachineryMachine> = new Map()
