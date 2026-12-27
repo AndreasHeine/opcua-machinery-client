@@ -99,8 +99,11 @@ export class UaBuildingBlock {
     }
 
     async initialize() {
-        const components = await browseComponents(this.session, this.ref.nodeId)
-        const properties = await browseProperties(this.session, this.ref.nodeId)
+        /* The two browses are independent - run them concurrently. */
+        const [components, properties] = await Promise.all([
+            browseComponents(this.session, this.ref.nodeId),
+            browseProperties(this.session, this.ref.nodeId),
+        ])
         const childrenById = new Map<string, UaRef>()
         for (const child of [...components, ...properties]) {
             if (!childrenById.has(child.nodeId)) childrenById.set(child.nodeId, child)

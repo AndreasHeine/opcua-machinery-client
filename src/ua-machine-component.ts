@@ -79,17 +79,22 @@ export class UaMachineryComponent {
     }
 
     async initialize() {
-        const attributes = await readAttributes(this.session, this.nodeId, [
-            AttributeIds.DisplayName,
-            AttributeIds.BrowseName,
-            AttributeIds.Description,
+        /* Independent pre-reads run concurrently (see UaMachineryMachine.initialize). */
+        const [attributes, addIns, components] = await Promise.all([
+            readAttributes(this.session, this.nodeId, [
+                AttributeIds.DisplayName,
+                AttributeIds.BrowseName,
+                AttributeIds.Description,
+            ]),
+            browseAddIns(this.session, this.nodeId),
+            browseComponents(this.session, this.nodeId),
+            this.loadMachineComponentTypeDefinition(),
         ])
         this.attributes.set("DisplayName", attributes[0].value)
         this.attributes.set("BrowseName", attributes[1].value)
         this.attributes.set("Description", attributes[2].value)
-        await this.loadMachineComponentTypeDefinition()
-        this._addIns = await browseAddIns(this.session, this.nodeId)
-        this._components = await browseComponents(this.session, this.nodeId)
+        this._addIns = addIns
+        this._components = components
         this._addIns.forEach((addIn) => this._relatedNodeIds.add(addIn.nodeId))
         this._components.forEach((component) => this._relatedNodeIds.add(component.nodeId))
         await this.discoverMetaData()

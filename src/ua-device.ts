@@ -34,6 +34,7 @@ import { UaMachineryComponent } from './ua-machine-component';
 import { UaProcessValue } from './ua-processvalue';
 import { UaTypeResolver } from './ua-types';
 import { buildCoverageReport, formatCoverageSummaryLines } from './ua-coverage';
+import { mapWithConcurrency } from './ua-concurrency';
 import { clearInterval } from 'timers';
 import { config, log } from './config';
 
@@ -271,6 +272,42 @@ export class OpcUaDeviceProxyClass {
         this.session.on("keepalive_failure", (state: any) => {
             console.log(`OPC UA Client: session keepalive failure! state='${state}'`)
         })
+        /*
+         * Opt-in request latency trace: set UA_TRACE_REQUESTS_MS to a threshold in milliseconds and
+         * every browse/read above it is logged with its node ids and duration. This is the first
+         * tool to use when discovery feels slow - it tells client-side serialization apart from
+         * slow server answers (the umati demo server takes seconds to read a few simulation
+         * variables, e.g. the EnergyMeasurementType values and the ISA-95 job lists).
+         */
+        if (process.env.UA_TRACE_REQUESTS_MS !== undefined) {
+            const thresholdMs = Number(process.env.UA_TRACE_REQUESTS_MS)
+            const sess = this.session as any
+            const origBrowse = sess.browse.bind(this.session)
+            const origRead = sess.read.bind(this.session)
+            sess.browse = async (request: any, ...rest: any[]) => {
+                const startedAt = Date.now()
+                try {
+                    return await origBrowse(request, ...rest)
+                } finally {
+                    const tookMs = Date.now() - startedAt
+                    if (tookMs >= thresholdMs) {
+                        console.log(`TRACE slow browse ${tookMs}ms node='${request?.nodeId?.toString?.() ?? "?"}' ref='${request?.referenceTypeId?.toString?.() ?? "?"}' dir=${request?.browseDirection}`)
+                    }
+                }
+            }
+            sess.read = async (request: any, ...rest: any[]) => {
+                const startedAt = Date.now()
+                try {
+                    return await origRead(request, ...rest)
+                } finally {
+                    const tookMs = Date.now() - startedAt
+                    const nodes = Array.isArray(request)
+                        ? request.map((r: any) => r?.nodeId?.toString?.()).join(",")
+                        : request?.nodeId?.toString?.()
+                    if (tookMs >= thresholdMs) console.log(`TRACE slow read ${tookMs}ms nodes='${nodes}'`)
+                }
+            }
+        }
     }
 
     private async createSubscription() {
@@ -848,9 +885,11 @@ export class OpcUaDeviceProxyClass {
      */
     private async reinitializeMachine(machineNodeId: string, reason: string) {
         console.log(`OPC UA Client: re-discovering Machine '${machineNodeId}' (${reason})`)
-        const succeeded = await this.discoverSingleMachine(machineNodeId)
-        if (succeeded === false) {
+        const machine = await this.discoverSingleMachine(machineNodeId)
+        if (machine === null) {
             await this.removeMachine(machineNodeId, `${reason} - re-discovery failed, node is likely deleted`)
+        } else {
+            this.machines.set(machineNodeId, machine)
         }
     }
 
@@ -963,15 +1002,9 @@ export class OpcUaDeviceProxyClass {
         try {
             await this.findMachinesOnServer()
             const foundMachines = Array.from(this.foundMachines)
-            let newMachinesFound = false
-            for (let index = 0; index < foundMachines.length; index++) {
-                const machineId = foundMachines[index];
-                if (this.machines.has(machineId) === false) {
-                    await this.discoverSingleMachine(machineId)
-                    newMachinesFound = true
-                }
-            }
-            if (newMachinesFound === true) {
+            const missingMachines = foundMachines.filter((machineId) => this.machines.has(machineId) === false)
+            if (missingMachines.length > 0) {
+                await this.discoverMachines(missingMachines)
                 this.collectRelatedNodeIds()
                 this.collectRelatedVariableNodeIds()
                 await this.syncMonitoredItems()
@@ -1101,28 +1134,45 @@ export class OpcUaDeviceProxyClass {
         return index === -1 ? undefined : index
     }
 
-    private async discoverSingleMachine(id: string): Promise<boolean> {
+    /*
+     * Build and initialize one Machine model. Returns the model or null on failure; inserting
+     * into this.machines is the caller's job, so bulk discovery can fill the map in folder
+     * order - the machine order in output.json must not depend on which machine answers first.
+     */
+    private async discoverSingleMachine(id: string): Promise<UaMachineryMachine | null> {
         try {
             const uaMachine = new UaMachineryMachine(this.session!, id, this.namespaceArray, this.typeResolver!)
             await uaMachine.initialize()
-            this.machines.set(`${id}`, uaMachine)
-            return true
+            return uaMachine
         } catch (error) {
             console.log(error)
             console.error(`OPC UA Client: '${id}' is not a valid Machine! ${error}`)
-            return false
+            return null
         }
+    }
+
+    /*
+     * Load machines concurrently (bounded by DISCOVERY_CONCURRENCY) but insert them into the
+     * model in the given order, so output.json stays deterministic across runs.
+     */
+    private async discoverMachines(machineIds: string[]) {
+        let completed = 0
+        const machines = await mapWithConcurrency(machineIds, config.discoveryConcurrency, async (machineNodeId) => {
+            const machine = await this.discoverSingleMachine(machineNodeId)
+            completed += 1
+            console.log(`OPC UA Client: loaded MetaData [${completed}/${machineIds.length}] from Machine with id='${machineNodeId}'`)
+            return machine
+        })
+        machines.forEach((machine, index) => {
+            if (machine !== null) this.machines.set(machineIds[index], machine)
+        })
     }
 
     private async discoverFoundMachines() {
         console.log(`OPC UA Client: start loading MetaData...`)
-        const foundMachines = Array.from(this.foundMachines.values())
-        for (let index = 0; index < foundMachines.length; index++) {
-            const machineNodeId = foundMachines[index]
-            console.log(`OPC UA Client: loading MetaData from Machine [${index + 1}/${foundMachines.length}] with id='${machineNodeId}'`)
-            await this.discoverSingleMachine(machineNodeId)
-        }
-        console.log(`OPC UA Client: done loading MetaData!`)
+        const startedAt = Date.now()
+        await this.discoverMachines(Array.from(this.foundMachines))
+        console.log(`OPC UA Client: done loading MetaData in ${((Date.now() - startedAt) / 1000).toFixed(1)}s!`)
         this.logBuildingBlockSummary()
         this.updateSummery()
         this.logCoverageSummary()
