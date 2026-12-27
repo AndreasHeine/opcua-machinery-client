@@ -6,6 +6,8 @@ import {
 import { UaTypeResolver } from "./ua-types"
 import { browseAddIns, browseComponents, browseProperties, UaRef } from "./ua-browse"
 import { normalizeValue, readAttributes } from "./ua-read"
+import { config } from "./config"
+import { mapWithConcurrency } from "./ua-concurrency"
 
 /*
  * OPC 40001-1 §10 / §11 - a MachineryComponent below the Components AddIn.
@@ -144,13 +146,17 @@ export class UaMachineryComponent {
         const componentsAddIn = this._addIns.find((addIn) => addIn.browseName === "Components")
             ?? this._components.find((component) => component.browseName === "Components")
         if (componentsAddIn === undefined) return
-        const nestedRefs = await browseComponents(this.session, componentsAddIn.nodeId)
-        for (const nestedRef of nestedRefs) {
-            if (nestedRef.nodeId === this.nodeId) continue
+        const nestedRefs = (await browseComponents(this.session, componentsAddIn.nodeId))
+            .filter((nestedRef) => nestedRef.nodeId !== this.nodeId)
+        /* collect-then-insert, see loadMachineComponents in ua-machine.ts */
+        const loaded = await mapWithConcurrency(nestedRefs, config.discoveryInnerConcurrency, async (nestedRef) => {
             const nested = new UaMachineryComponent(this.session, nestedRef.nodeId, this.resolver, this.maxDepth - 1)
             await nested.initialize()
-            this.components.set(nestedRef.nodeId, nested)
-            this._relatedNodeIds.add(nestedRef.nodeId)
+            return { nodeId: nestedRef.nodeId, nested }
+        })
+        for (const { nodeId, nested } of loaded) {
+            this.components.set(nodeId, nested)
+            this._relatedNodeIds.add(nodeId)
         }
     }
 

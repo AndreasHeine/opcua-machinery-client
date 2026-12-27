@@ -285,13 +285,21 @@ export class UaMachineryMachine {
         const componentsAddIn = await this.findAddInOrComponent("Components")
         if (componentsAddIn === null) return
         const componentRefs = await browseComponents(this.session, componentsAddIn.nodeId)
-        for (const componentRef of componentRefs) {
+        /*
+         * Collect-then-insert: mapWithConcurrency resolves results in input order, so the
+         * this.components insertion order stays the folder order (AGENTS.md: Map insertion order
+         * drives output.json / REST order - never insert from inside the concurrent task).
+         */
+        const loaded = await mapWithConcurrency(componentRefs, config.discoveryInnerConcurrency, async (componentRef) => {
             const component = new UaMachineryComponent(this.session, componentRef.nodeId, this.resolver)
             await component.initialize()
             /* canonical NodeId string - a raw ExpandedNodeId would stringify with a namespaceUri and
                never match the canonical keys used everywhere else in this client */
-            this.components.set(componentRef.nodeId, component)
-            this._relatedNodeIds.add(componentRef.nodeId)
+            return { nodeId: componentRef.nodeId, component }
+        })
+        for (const { nodeId, component } of loaded) {
+            this.components.set(nodeId, component)
+            this._relatedNodeIds.add(nodeId)
         }
     }
 
