@@ -406,8 +406,15 @@ export class OpcUaDeviceProxyClass {
         await this.client.connect(this.endpoint)
         await this.createSession(this.userIdentityInfo)
         await this.readServerState()
+        /*
+         * Only Running (0) is healthy for this client. The ServerState enumeration bound to
+         * Server_ServerStatus.State (DataType ns=0;i=852 in the official node set) is
+         * Running/Failed/NoConfiguration/Suspended/Shutdown/Test/CommunicationFault/Unknown -
+         * there is no "Focused" value; 1 is Failed. `> 0` already fails closed on every
+         * non-Running state including the fail-closed default (Unknown).
+         */
         if (this.serverState > 0) {
-            console.error(`OPC UA Client: OPC UA Device @ '${this.endpoint}' has invalid ServerState '${this.serverState}'`)
+            console.error(`OPC UA Client: OPC UA Device @ '${this.endpoint}' has invalid ServerState '${this.serverState}' (${ServerState[this.serverState] ?? "Invalid"})`)
             await this.client.disconnect()
             console.warn(`OPC UA Client: next attempt to connect to OPC UA Device @ '${this.endpoint}' in 10s`)
             /* keep the retry loop alive: a failed attempt must not become an unhandled rejection */
