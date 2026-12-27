@@ -20,7 +20,6 @@ import {
     ReferenceTypeIds,
     Variant,
     ChannelSecurityToken,
-    NotificationMessage,
     ReadValueIdOptions,
     ServerStatusDataType,
 } from 'node-opcua'
@@ -327,11 +326,7 @@ export class OpcUaDeviceProxyClass {
         this.subscription.on("started", (subscriptionId: number) => {
             console.log(`OPC UA Client: subscription started! subscriptionId='${subscriptionId}'`)
         })
-        this.subscription.on("received_notifications", (notificationMessage: NotificationMessage) => {
-            // console.log(`OPC UA Client: subscription got notification message! notificationMessage='${JSON.stringify(notificationMessage)}'`)
-        })
         this.subscription.on("item_added", (monitoredItem: ClientMonitoredItem) => {
-            // console.log(`OPC UA Client: monitoredItem with nodeId='${monitoredItem.itemToMonitor.nodeId}' has been added to the Subscription!`)
             if (monitoredItem.itemToMonitor.attributeId.valueOf() !== AttributeIds.Value) return
             const monitoredNodeId = monitoredItem.itemToMonitor.nodeId.toString()
             this.monitoredItemValueMap.set(monitoredNodeId, monitoredItem)
