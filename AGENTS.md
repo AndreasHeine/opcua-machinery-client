@@ -10,11 +10,14 @@ feature `Coverage` report), and serves a read-only Express API including `GET /c
 
 ## Commands
 - `npm start` — builds with `tsc` and runs `node dst/src/main.js`. A reachable OPC UA server is required.
-- `npm run build` — plain `tsc`. **This is the only built-in verification.** There is no test
-  suite, no linter, no formatter, no CI. Do not look for `npm test`.
-- `ts-node` is in devDependencies but **cannot work** with `typescript@7`: the package main-exports
-  only `version` / `versionMajorMinor` (`node_modules/typescript/lib/version.cjs`), so ts-node dies with
-  `TypeError: Cannot read properties of undefined (reading 'fileExists')`. Never wire a script to ts-node.
+- `npm run build` — plain `tsc` (plus copying `public/` into `dst/src/public`).
+- `npm test` — `npm run build` + `node --test` from the repo root (the 13 tests in
+  `tests/*.test.cjs`: dashboard, dashboard-browser, ua-concurrency, ua-types-cache; `dst/tests/`
+  does not exist). There is no linter, no formatter, no CI.
+- `ts-node` was removed from devDependencies: it **cannot work** with `typescript@7` — the package
+  main-exports only `version` / `versionMajorMinor` (`node_modules/typescript/lib/version.cjs`), so
+  ts-node dies with `TypeError: Cannot read properties of undefined (reading 'fileExists')`. Never
+  wire a script to ts-node.
 - `npm run update:node-opcua` — deletes `node_modules`, runs `npm-check-updates` filtered to
   `node-opcua*`, reinstalls. Prefer this over editing the `node-opcua` pin by hand.
 
@@ -214,8 +217,9 @@ feature `Coverage` report), and serves a read-only Express API including `GET /c
 ## Configuration and environment
 - All runtime config is env-driven via `src/config.ts` (`OPCUA_ENDPOINT`, `PORT`, `OUTPUT_FILE`,
   `REFRESH_INTERVAL_MS`, `RESCAN_INTERVAL_MS`, `PUBLISHING_INTERVAL_MS`, `SAMPLING_INTERVAL_MS`,
-  `SUBSCRIPTION_SLACK`, `MAX_MONITORED_ITEMS_PER_REQUEST`, `INIT_RETRY_DELAY_MS`,
-  `MODEL_CHANGE_RESCAN_DEBOUNCE_MS`, `DISCOVERY_CONCURRENCY`, `LOG_LEVEL`,
+  `SERVER_SAMPLING_INTERVAL_MS`, `SUBSCRIPTION_SLACK`, `MAX_MONITORED_ITEMS_PER_REQUEST`,
+  `INIT_RETRY_DELAY_MS`, `SESSION_TIMEOUT_MS` — the CreateSession session timeout, renamed from
+  `REQUEST_TIMEOUT_MS`, `MODEL_CHANGE_RESCAN_DEBOUNCE_MS`, `DISCOVERY_CONCURRENCY`, `LOG_LEVEL`,
   `UA_TRACE_REQUESTS_MS` (opt-in per-request latency trace; wraps `session.browse` /
   `session.read` right after session creation and logs every call above the threshold — the first
   tool to use when discovery feels slow, it separates client-side waits from slow server answers),
@@ -228,12 +232,13 @@ feature `Coverage` report), and serves a read-only Express API including `GET /c
   -p 8080:8080` accordingly. Inside the container the app listens on 8080, not 3000.
 
 ## Toolchain and dependencies
-- Node 26 in Docker (`node:26-bookworm-slim`); `@types/node` is pinned to 26.6.6. `node-opcua` 2.187.26
+- Node 26 in Docker (`node:26-bookworm-slim`); `@types/node` is pinned to 26.6.12. `node-opcua` 2.198.5
   requires Node `>=22.13.0` (its package.json `engines`), which is what the README states.
-- `node-opcua` (2.187.26), `typescript` (7.0.2) and `@types/node` are pinned with no caret. Renovate
+- `node-opcua` (2.198.5), `typescript` (7.1.2) and `@types/node` are pinned with no caret. Renovate
   owns dependency PRs (`renovate.json` = `config:recommended`); expect branches named `renovate/*`.
 - `typescript@7` is the native compiler port: `tsc` works, but the legacy JS compiler API is no longer
-  reachable from `require("typescript")`. Any tool built on it (ts-node, and similar) breaks on install.
+  reachable from `require("typescript")`. Any tool built on it (ts-node, and similar) breaks on
+  install — that is why ts-node is no longer a devDependency.
 - `node-opcua` changes shape between minor releases. After any bump, re-check the imports in
   every `src/*.ts` and run `npm run build`.
 

@@ -5,6 +5,7 @@
   "main": "index.js",
   "scripts": {
     "build": "tsc && node -e \"require('fs-extra').copySync('public', 'dst/src/public')\"",
+    "test": "npm run build && node --test",
     "update:node-opcua": "npx rimraf node_modules && npx -y npm-check-updates -u -f \"node-opcua*\" && npm install",
     "start": "npm run build && node dst/src/main.js",
     "start:prod": "node dst/src/main.js"
@@ -21,7 +22,6 @@
     "@types/async": "^3.2.15",
     "@types/express": "^5.0.3",
     "@types/node": "26.6.12",
-    "ts-node": "^10.9.1",
     "typescript": "7.1.2"
   }
 }
