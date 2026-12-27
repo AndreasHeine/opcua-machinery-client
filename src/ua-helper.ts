@@ -4,6 +4,7 @@ import {
     StatusCode,
     StatusCodes,
 } from 'node-opcua'
+import { log } from './config'
 
 export const isStatusCodeGoodish = function (st: StatusCode): boolean {
     switch (st.value) {
@@ -16,11 +17,13 @@ export const isStatusCodeGoodish = function (st: StatusCode): boolean {
         case StatusCodes.UncertainLastUsableValue.value:
         case StatusCodes.UncertainSubstituteValue.value:
             return true
-            break
         default:
-            console.log(`OPC-UA-Client: Unexpected StatusCode received '${st.toString()}'`)
+            /*
+             * debug, not console.log: several Uncertain codes are normal operational answers, and
+             * at fleet scale the old default-branch log fired for every single one.
+             */
+            log.debug(`OPC-UA-Client: Unexpected StatusCode received '${st.toString()}'`)
             return false
-            break
     }
 }
 
