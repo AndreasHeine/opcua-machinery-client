@@ -1180,9 +1180,18 @@ export class OpcUaDeviceProxyClass {
         this.updateSummeryInterval = setInterval(async () => {
             if (this.isConnected() === false) return
             if (this.isSessionPresent() === false) return
-            this.updateSummery()
-            await writeJson(config.outputFile, this._summery, {spaces: '    '})
-            console.log(`OPC UA Client: '${config.outputFile}' got updated!`)
+            /*
+             * A transient I/O error (EBUSY when output.json is locked by an editor, ENOSPC, EACCES
+             * from AV) must not become an unhandled rejection - main.ts exits the process on those.
+             * Log and let the next tick retry instead of taking the whole client down.
+             */
+            try {
+                this.updateSummery()
+                await writeJson(config.outputFile, this._summery, {spaces: '    '})
+                console.log(`OPC UA Client: '${config.outputFile}' got updated!`)
+            } catch (error) {
+                console.error(`OPC UA Client: '${config.outputFile}' refresh failed: ${(error as Error).stack ?? error}`)
+            }
         }, config.refreshIntervalMs)
     }
 
