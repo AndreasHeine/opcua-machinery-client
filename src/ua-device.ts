@@ -475,19 +475,27 @@ export class OpcUaDeviceProxyClass {
                 ServerState: this.serverState,
                 ServiceLevel: this.serviceLevel,
                 ServerStatus: {
-                    StartTime: this.serverStatus?.startTime || null,
-                    CurrentTime: this.serverStatus?.currentTime || null,
-                    State: this.serverStatus?.state || null,
+                    StartTime: this.serverStatus?.startTime ?? null,
+                    CurrentTime: this.serverStatus?.currentTime ?? null,
+                    State: this.serverStatus?.state ?? null,
+                    /*
+                     * buildInfo and shutdownReason are optional fields of ServerStatusDataType
+                     * (OPC 10000-4): a server may omit them. Optional-chain all the way down - a
+                     * throw here would land in the snapshot interval (process death via the
+                     * unhandled-rejection handler) or in runRescan. The old
+                     * `${...shutdownReason.text}` || null produced the literal string "undefined"
+                     * when the reason was missing (a template result is never falsy).
+                     */
                     BuildInfo: {
-                        ProductUri: this.serverStatus?.buildInfo.productUri || null,
-                        ManufacturerName: this.serverStatus?.buildInfo.manufacturerName || null,
-                        ProductName: this.serverStatus?.buildInfo.productName || null,
-                        SoftwareVersion: this.serverStatus?.buildInfo.softwareVersion || null,
-                        BuildNumber: this.serverStatus?.buildInfo.buildNumber || null,
-                        BuildDate: this.serverStatus?.buildInfo.buildDate || null
+                        ProductUri: this.serverStatus?.buildInfo?.productUri ?? null,
+                        ManufacturerName: this.serverStatus?.buildInfo?.manufacturerName ?? null,
+                        ProductName: this.serverStatus?.buildInfo?.productName ?? null,
+                        SoftwareVersion: this.serverStatus?.buildInfo?.softwareVersion ?? null,
+                        BuildNumber: this.serverStatus?.buildInfo?.buildNumber ?? null,
+                        BuildDate: this.serverStatus?.buildInfo?.buildDate ?? null
                     },
-                    SecondsTillShutdown: this.serverStatus?.secondsTillShutdown || null,
-                    ShutdownReason: `${this.serverStatus?.shutdownReason.text}` || null
+                    SecondsTillShutdown: this.serverStatus?.secondsTillShutdown ?? null,
+                    ShutdownReason: this.serverStatus?.shutdownReason?.text ?? null
                 },
                 NamespaceArray: this.namespaceArray,
                 ServerProfileArray: this.serverProfileArray,
