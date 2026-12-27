@@ -19,6 +19,7 @@ const elements = {
     machines: byId("machines"), message: byId("machine-message"), count: byId("machine-count"),
     search: byId("search"), errors: byId("errors"),
     connection: byId("connection-status"), snapshot: byId("snapshot-time"), fetch: byId("fetch-time"),
+    serverInfo: byId("server-info"),
     dialog: byId("machine-dialog"), detailTitle: byId("detail-title"), detailNode: byId("detail-node"),
     detail: byId("detail-content"), freshness: byId("freshness-warning"),
     detailSelection: byId("detail-selection-warning"),
@@ -44,8 +45,20 @@ function text(value) {
     return String(value);
 }
 
+/* Rounded display for sensor floats - full-precision numbers are unreadable in tables. */
+const numberFormat = new Intl.NumberFormat(undefined, { maximumSignificantDigits: 6 });
+function formatValue(value) {
+    return typeof value === "number" && Number.isFinite(value) ? numberFormat.format(value) : text(value);
+}
+
 function nameOf(item) {
     return text(item.Attributes?.DisplayName || item.Attributes?.BrowseName || item.DisplayName || item.BrowseName || item.NodeId);
+}
+
+/* Resolve a machine NodeId to its display name for the Events table. */
+function machineNameOf(nodeId) {
+    const machine = state.machines?.find((item) => item.NodeId === nodeId);
+    return machine ? nameOf(machine) : null;
 }
 
 function labelValue(parent, label, value) {
@@ -196,9 +209,9 @@ function breachedLimit(processValue) {
         const limit = limits[name];
         if (typeof limit !== "number" || !Number.isFinite(limit)) continue;
         if (key === "high-high" || key === "high") {
-            if (value > limit) return `${key === "high-high" ? "above HighHighLimit" : "above HighLimit"} (${limit})`;
+            if (value > limit) return `${key === "high-high" ? "above HighHighLimit" : "above HighLimit"} (${formatValue(limit)})`;
         } else if (value < limit) {
-            return `${key === "low-low" ? "below LowLowLimit" : "below LowLimit"} (${limit})`;
+            return `${key === "low-low" ? "below LowLowLimit" : "below LowLimit"} (${formatValue(limit)})`;
         }
     }
     return null;
@@ -278,7 +291,7 @@ function observeConditions(machine, now, seenKeys) {
         if (previous !== undefined && previous !== actual.Value) {
             pushEvent({
                 At: now, Kind: "DataChange", Machine: machine.NodeId,
-                Detail: `${nameOf(processValue)}: ${text(previous)} → ${text(actual.Value)}${unitOf(processValue) ? ` ${unitOf(processValue)}` : ""}`,
+                Detail: `${nameOf(processValue)}: ${formatValue(previous)} → ${formatValue(actual.Value)}${unitOf(processValue) ? ` ${unitOf(processValue)}` : ""}`,
             });
         }
         state.values.set(key, actual.Value);
@@ -315,7 +328,7 @@ const conditionColumns = [
     { label: "Machine", value: (row) => row.Machine },
     { label: "Process value", value: (row) => row.ProcessValue },
     { label: "Condition", value: (row) => row.ConditionText, className: () => "state-active" },
-    { label: "Current value", value: (row) => `${text(row.Value)}${row.Unit ? ` ${row.Unit}` : ""}` },
+    { label: "Current value", value: (row) => `${formatValue(row.Value)}${row.Unit ? ` ${row.Unit}` : ""}` },
     { label: "Limit breach", value: (row) => row.Limit ?? "Not applicable" },
     { label: "Suppression", value: (row) => row.Suppression ?? "Not available" },
     { label: "Status code", value: (row) => row.StatusCode ?? "Not available" },
@@ -365,7 +378,11 @@ const eventColumns = [
         className: (row) => KIND_META[row.Kind]?.className ?? "",
         title: (row) => KIND_META[row.Kind]?.hint ?? "",
     },
-    { label: "Machine", value: (row) => row.Machine ?? "Server" },
+    {
+        label: "Machine",
+        value: (row) => machineNameOf(row.Machine) ?? row.Machine ?? "Server",
+        title: (row) => (row.Machine ? `NodeId: ${row.Machine}` : ""),
+    },
     { label: "Detail", value: (row) => row.Detail ?? "" },
 ];
 
@@ -561,7 +578,7 @@ function renderDetail() {
         const actual = value.ActualValue || {};
         listValues(details, {
             NodeId: value.NodeId,
-            Value: actual.Value?.Value,
+            Value: formatValue(actual.Value?.Value),
             Unit: actual.EngineeringUnits?.displayName || actual.EngineeringUnits?.displayUnit,
             StatusCode: actual.Value?.StatusCode,
             Status: value.Status,
@@ -649,7 +666,7 @@ function renderJobMembers(parent, members, containerKey) {
             }
             parent.append(details);
         } else {
-            listValues(parent, { [name]: `${text(value)} (${quality})` });
+            listValues(parent, { [name]: `${formatValue(value)} (${quality})` });
         }
     }
 }
@@ -680,6 +697,35 @@ function renderServer() {
     elements.fetch.textContent = state.lastFetch
         ? `Last complete API fetch: ${state.lastFetch.toLocaleTimeString()}`
         : "No complete API fetch yet";
+    renderServerInfo(server);
+}
+
+const SERVER_STATE_NAMES = { 0: "Running", 1: "Focused", 2: "Shutdown", 3: "Failed" };
+
+function renderServerInfo(server) {
+    const parent = elements.serverInfo;
+    parent.replaceChildren();
+    if (!server) {
+        parent.append(node("p", "muted", "Server status unavailable."));
+        return;
+    }
+    const status = server.ServerStatus || {};
+    const build = status.BuildInfo || {};
+    const limits = server.OperationalLimits || {};
+    const at = (value) => (value && !Number.isNaN(new Date(value).getTime()) ? new Date(value).toLocaleString() : null);
+    listValues(parent, {
+        Endpoint: server.Endpoint,
+        State: SERVER_STATE_NAMES[server.ServerState] ?? text(server.ServerState),
+        "Service level": server.ServiceLevel,
+        "Server time": at(status.CurrentTime),
+        "Server start": at(status.StartTime),
+        Manufacturer: build.ManufacturerName,
+        Product: build.ProductName,
+        "Software version": build.SoftwareVersion,
+        "Max subscriptions": limits.MaxSubscriptionsPerSession,
+        "Max monitored items": limits.MaxMonitoredItemsPerSubscription,
+        "Max monitored items per call": limits.MaxMonitoredItemsPerCall,
+    });
 }
 
 async function fetchJson(path) {
@@ -694,7 +740,7 @@ async function fetchJson(path) {
     }
 }
 
-async function refresh() {
+async function doRefresh() {
     const results = await Promise.allSettled([fetchJson("/machines"), fetchJson("/server")]);
     const errors = [];
     const [machines, server] = results;
@@ -715,8 +761,32 @@ async function refresh() {
     }
     if (elements.dialog.open) renderDetail();
     renderServer();
-    setTimeout(refresh, REFRESH_MS);
 }
+
+/* Single polling chain: refresh() reuses an in-flight run and always reschedules once. */
+let refreshTimer = null;
+let refreshPromise = null;
+function scheduleRefresh(delay = REFRESH_MS) {
+    clearTimeout(refreshTimer);
+    refreshTimer = setTimeout(refresh, delay);
+}
+function refresh() {
+    if (!refreshPromise) {
+        refreshPromise = doRefresh().finally(() => {
+            refreshPromise = null;
+            scheduleRefresh();
+        });
+    }
+    return refreshPromise;
+}
+
+/* Background tabs throttle timers; refresh promptly when the page becomes visible again. */
+document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState !== "visible") return;
+    const age = state.lastFetch ? Date.now() - state.lastFetch.getTime() : Infinity;
+    if (!state.machines || age >= REFRESH_MS) refresh();
+    else scheduleRefresh(Math.max(0, REFRESH_MS - age));
+});
 
 elements.search.addEventListener("input", renderMachines);
 

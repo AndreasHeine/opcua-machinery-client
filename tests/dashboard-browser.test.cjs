@@ -23,7 +23,15 @@ test("dashboard preserves interactions and reports snapshot and job quality", {
     timeout: 60000,
 }, async () => {
     const data = {
-        Server: { Connected: true, SnapshotTime: new Date().toISOString(), SnapshotIntervalMs: 10000 },
+        Server: {
+            Connected: true, SnapshotTime: new Date().toISOString(), SnapshotIntervalMs: 10000,
+            Endpoint: "opc.tcp://fixture:4843", ServerState: 0, ServiceLevel: 255,
+            ServerStatus: {
+                StartTime: new Date(Date.now() - 3600000).toISOString(), CurrentTime: new Date().toISOString(),
+                BuildInfo: { ManufacturerName: "Fixture GmbH", ProductName: "FixtureServer", SoftwareVersion: "1.2.3" },
+            },
+            OperationalLimits: { MaxSubscriptionsPerSession: 10, MaxMonitoredItemsPerSubscription: 1000, MaxMonitoredItemsPerCall: 100 },
+        },
         Machinery: { Machines: [
             {
                 NodeId: "job-machine", Attributes: { DisplayName: "Job machine" },
@@ -110,6 +118,12 @@ test("dashboard preserves interactions and reports snapshot and job quality", {
         assert.equal(await evaluate("document.querySelector('#coverage')"), null);
         assert.equal(await evaluate("document.querySelector('#errors').hidden"), true);
         assert.match(await evaluate("document.querySelector('#fetch-time').textContent"), /Last complete API fetch/);
+        await evaluate("document.querySelector('#server-details').open = true");
+        const serverInfo = await evaluate("document.querySelector('#server-info').innerText");
+        assert.match(serverInfo, /opc\.tcp:\/\/fixture:4843/);
+        assert.match(serverInfo, /State\s+Running/);
+        assert.match(serverInfo, /FixtureServer/);
+        assert.match(serverInfo, /Max monitored items/);
 
         data.Server.SnapshotTime = new Date(Date.now() - 31000).toISOString();
         assert.match(await evaluate("refresh().then(() => document.querySelector('#freshness-warning').textContent)"), /stale/i);
@@ -236,8 +250,12 @@ test("dashboard preserves interactions and reports snapshot and job quality", {
         await evaluate("document.querySelector('#tab-events').click()");
         assert.match(await evaluate("document.querySelector('#events').innerText"), /Condition active.*Temperature: ABOVE_HIGH_LIMIT/);
 
-        jobMachine.ProcessValues[0].ActualValue.Value.Value = 120;
-        assert.match(await evaluate("refresh().then(() => document.querySelector('#events').innerText)"), /DataChange.*Temperature: 95 → 120 °C/);
+        jobMachine.ProcessValues[0].ActualValue.Value.Value = 120.123456789;
+        const eventsAfterValue = await evaluate("refresh().then(() => document.querySelector('#events').innerText)");
+        assert.match(eventsAfterValue, /DataChange.*Temperature: 95 → 120[.,]123 °C/);
+        assert.match(eventsAfterValue, /DataChange.*Job machine.*Temperature/);
+        assert.match(await evaluate("document.querySelector('#alarms').innerText"), /120[.,]123 °C/);
+        assert.match(await evaluate("[...document.querySelectorAll('#events td')].find((cell) => cell.textContent === 'Job machine').title"), /job-machine/);
 
         jobMachine.ProcessValues[0].Status.ValueName = "WITHIN_TOLERANCE - Value is in tolerance";
         await evaluate("refresh()");
