@@ -295,9 +295,11 @@ export class UaJobOrderContainer {
     }
 
     notify(nodeId: string, dataValue: DataValue) {
-        const value = normalizeValue(dataValue.value.value)
         const key = this.memberKeyByNodeId.get(nodeId)
         if (key === undefined) return
+        /* valueless DataChange (Value field omitted) - nothing to apply, see the guard in ua-device.ts */
+        if (dataValue.value === null) return
+        const value = normalizeValue(dataValue.value.value)
         const member = this.members.get(key)
         if (member === undefined) return
         member.value = value

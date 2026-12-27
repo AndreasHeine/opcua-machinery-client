@@ -157,6 +157,8 @@ export class UaMachineryComponent {
     notify(nodeId: string, dataValue: DataValue) {
         const key = this._identificationKeyByNodeId.get(nodeId)
         if (key === undefined) return
+        /* valueless DataChange (Value field omitted) - nothing to apply, see the guard in ua-device.ts */
+        if (dataValue.value === null) return
         const value = normalizeValue(dataValue.value.value)
         if (this.identification.get(key) === value) return
         console.log(`OPC UA Client: DataChange component nodeId='${nodeId}' identification='${key}' value='${JSON.stringify(value)}'`)

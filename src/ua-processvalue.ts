@@ -507,6 +507,8 @@ export class UaProcessValue {
 
     notify(nodeId: string, dataValue: DataValue) {
         if (!this._relatedNodeIds.has(nodeId)) return
+        /* valueless DataChange (Value field omitted) - nothing to apply, see the guard in ua-device.ts */
+        if (dataValue.value === null) return
         const dataItem = this._dataStore.get(nodeId)
         if (dataItem === undefined) return
         dataItem.updateValue(dataValue)
