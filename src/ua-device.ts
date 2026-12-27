@@ -415,8 +415,9 @@ export class OpcUaDeviceProxyClass {
             console.error(`OPC UA Client: OPC UA Device @ '${this.endpoint}' has invalid ServerState '${this.serverState}'`)
             await this.client.disconnect()
             console.warn(`OPC UA Client: next attempt to connect to OPC UA Device @ '${this.endpoint}' in 10s`)
-            setTimeout(async () => {
-                await this.initialize()
+            /* keep the retry loop alive: a failed attempt must not become an unhandled rejection */
+            setTimeout(() => {
+                this.initialize().catch((error) => console.error(`OPC UA Client: re-initialize attempt failed: ${(error as Error).stack ?? error}`))
             }, config.initRetryDelayMs)
             return
         }
@@ -425,8 +426,9 @@ export class OpcUaDeviceProxyClass {
             console.error(`OPC UA Client: OPC UA Device @ '${this.endpoint}' has insufficient ServiceLevel '${this.serviceLevel}'`)
             await this.client.disconnect()
             console.warn(`OPC UA Client: next attempt to connect to OPC UA Device @ '${this.endpoint}' in 10s`)
-            setTimeout(async () => {
-                await this.initialize()
+            /* keep the retry loop alive: a failed attempt must not become an unhandled rejection */
+            setTimeout(() => {
+                this.initialize().catch((error) => console.error(`OPC UA Client: re-initialize attempt failed: ${(error as Error).stack ?? error}`))
             }, config.initRetryDelayMs)
             return
         }
