@@ -37,6 +37,7 @@ import { buildCoverageReport, formatCoverageSummaryLines } from './ua-coverage';
 import { mapWithConcurrency } from './ua-concurrency';
 import { clearInterval } from 'timers';
 import { config, log } from './config';
+import { MACHINES_FOLDER_NODE_ID, SERVER_NODE_IDS } from './ua-spec';
 
 const optionsInitial: OPCUAClientOptions = {
     //     /**
@@ -351,12 +352,11 @@ export class OpcUaDeviceProxyClass {
                     return
                 }
                 switch (nodeId) {
-                    case "ns=0;i=2256":
-                    case "i=2256":
+                    /* canonical ns=0 form - itemToMonitor.nodeId.toString() always includes the namespace */
+                    case SERVER_NODE_IDS.serverStatus:
                         this.serverStatus = dataValue.value.value
                         return
-                    case "ns=0;i=2267":
-                    case "i=2267":
+                    case SERVER_NODE_IDS.serviceLevel:
                         this.serviceLevel = dataValue.value.value
                         return
                 }
@@ -383,11 +383,11 @@ export class OpcUaDeviceProxyClass {
         try {
             await this.subscription.monitorItems([
                     {
-                        nodeId: "i=2256",
+                        nodeId: SERVER_NODE_IDS.serverStatus,
                         attributeId: AttributeIds.Value
                     },
                     {
-                        nodeId: "i=2267",
+                        nodeId: SERVER_NODE_IDS.serviceLevel,
                         attributeId: AttributeIds.Value
                     }
                 ],
@@ -935,7 +935,7 @@ export class OpcUaDeviceProxyClass {
         if (this.subscription === undefined) return
         let terminatedCount = 0
         for (const nodeId of Array.from(this.monitoredItemValueMap.keys())) {
-            if (nodeId === "ns=0;i=2256" || nodeId === "i=2256" || nodeId === "ns=0;i=2267" || nodeId === "i=2267") continue
+            if (nodeId === SERVER_NODE_IDS.serverStatus || nodeId === SERVER_NODE_IDS.serviceLevel) continue
             if (this._relatedVariableNodeIds.has(nodeId) === false) {
                 await this.terminateMonitoredItem(nodeId)
                 terminatedCount++
@@ -1043,7 +1043,7 @@ export class OpcUaDeviceProxyClass {
     private async readServerState() {
         // i=2259 [Server_ServerStatus_State]
         const dv = await this.session!.read({
-            nodeId: "i=2259",
+            nodeId: SERVER_NODE_IDS.serverStatusState,
             attributeId: AttributeIds.Value
         })
         /*
@@ -1061,7 +1061,7 @@ export class OpcUaDeviceProxyClass {
     private async readServerStatus() {
         // i=2256 [Server_ServerStatus]
         const dv = await this.session!.read({
-            nodeId: "i=2256",
+            nodeId: SERVER_NODE_IDS.serverStatus,
             attributeId: AttributeIds.Value
         })
         if (isStatusCodeGoodish(dv.statusCode) && dv.value !== null) {
@@ -1073,7 +1073,7 @@ export class OpcUaDeviceProxyClass {
     private async readServiceLevel() {
         // i=2267 [Server_ServiceLevel]
         const dv = await this.session!.read({
-            nodeId: "i=2267",
+            nodeId: SERVER_NODE_IDS.serviceLevel,
             attributeId: AttributeIds.Value
         })
         if (isStatusCodeGoodish(dv.statusCode) && dv.value !== null) {
@@ -1085,7 +1085,7 @@ export class OpcUaDeviceProxyClass {
     private async readNameSpaceArray() {
         // i=2255 [Server_NamespaceArray]
         const dv = await this.session!.read({
-            nodeId: "i=2255",
+            nodeId: SERVER_NODE_IDS.namespaceArray,
             attributeId: AttributeIds.Value
         })
         if (isStatusCodeGoodish(dv.statusCode) && dv.value !== null) {
@@ -1099,37 +1099,37 @@ export class OpcUaDeviceProxyClass {
         const readResults: DataValue[] = await this.session!.read([
             // MaxSubscriptionsPerSession -> i=24098
             {
-                nodeId: "i=24098",
+                nodeId: SERVER_NODE_IDS.maxSubscriptionsPerSession,
                 attributeId: AttributeIds.Value
             },
             // MaxMonitoredItemsPerSubscription -> i=24104
             {
-                nodeId: "i=24104",
+                nodeId: SERVER_NODE_IDS.maxMonitoredItemsPerSubscription,
                 attributeId: AttributeIds.Value
             },
             // MaxMonitoredItemsPerCall -> i=11714
             {
-                nodeId: "i=11714",
+                nodeId: SERVER_NODE_IDS.maxMonitoredItemsPerCall,
                 attributeId: AttributeIds.Value
             },
             // MaxNodesPerMethodCall -> i=11709
             {
-                nodeId: "i=11709",
+                nodeId: SERVER_NODE_IDS.maxNodesPerMethodCall,
                 attributeId: AttributeIds.Value
             },
             // MaxNodesPerRead -> i=11705
             {
-                nodeId: "i=11705",
+                nodeId: SERVER_NODE_IDS.maxNodesPerRead,
                 attributeId: AttributeIds.Value
             },
             // MaxNodesPerTranslateBrowsePathsToNodeIds -> i=11712
             {
-                nodeId: "i=11712",
+                nodeId: SERVER_NODE_IDS.maxNodesPerTranslateBrowsePathsToNodeIds,
                 attributeId: AttributeIds.Value
             },
             // MaxNodesPerWrite -> i=11707
             {
-                nodeId: "i=11707",
+                nodeId: SERVER_NODE_IDS.maxNodesPerWrite,
                 attributeId: AttributeIds.Value
             }
         ])
@@ -1149,7 +1149,7 @@ export class OpcUaDeviceProxyClass {
     private async readServerProfileArray() {
         // i=2269 [Server_ServerCapabilities_ServerProfileArray]
         const dv = await this.session!.read({
-            nodeId: "i=2269",
+            nodeId: SERVER_NODE_IDS.serverCapabilitiesProfileArray,
             attributeId: AttributeIds.Value
         })
         if (isStatusCodeGoodish(dv.statusCode) && dv.value !== null) {
@@ -1268,7 +1268,7 @@ export class OpcUaDeviceProxyClass {
         console.log(`OPC UA Client: findMachinesOnServer...`)
         const machineryIndex = this.getNamespaceIndex("http://opcfoundation.org/UA/Machinery/")
         if (machineryIndex === undefined) return
-        const machinesFolderNodeId = `ns=${machineryIndex};i=1001` // id is defined in spec. and can be hardcoded!
+        const machinesFolderNodeId = `ns=${machineryIndex};i=${MACHINES_FOLDER_NODE_ID}`
         this._machinesFolderNodeId = machinesFolderNodeId
         const browseResult = await this.session!.browse({
             nodeId: machinesFolderNodeId,
