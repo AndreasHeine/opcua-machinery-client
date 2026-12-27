@@ -298,15 +298,20 @@ function observeConditions(machine, now, seenKeys) {
     }
 }
 
-function renderTable(parent, columns, rows, emptyText) {
+function renderTable(parent, columns, rows, emptyText, caption) {
     parent.replaceChildren();
     if (!rows.length) {
         parent.append(node("p", "muted", emptyText));
         return;
     }
     const table = node("table");
+    if (caption) table.append(node("caption", "visually-hidden", caption));
     const headRow = node("tr");
-    for (const column of columns) headRow.append(node("th", "", column.label));
+    for (const column of columns) {
+        const head = node("th", "", column.label);
+        head.scope = "col";
+        headRow.append(head);
+    }
     const head = node("thead");
     head.append(headRow);
     const body = node("tbody");
@@ -316,6 +321,8 @@ function renderTable(parent, columns, rows, emptyText) {
             const cell = node("td", column.className?.(row) ?? "", column.value(row));
             const title = column.title?.(row);
             if (title) cell.title = title;
+            const ariaLabel = column.ariaLabel?.(row);
+            if (ariaLabel) cell.setAttribute("aria-label", ariaLabel);
             line.append(cell);
         }
         body.append(line);
@@ -377,11 +384,19 @@ const eventColumns = [
         label: "Type", value: (row) => row.Kind,
         className: (row) => KIND_META[row.Kind]?.className ?? "",
         title: (row) => KIND_META[row.Kind]?.hint ?? "",
+        /* The hint repeats the visible kind name first, so the accessible
+           name stays complete while screen readers also hear the meaning. */
+        ariaLabel: (row) => KIND_META[row.Kind]?.hint ?? "",
     },
     {
         label: "Machine",
         value: (row) => machineNameOf(row.Machine) ?? row.Machine ?? "Server",
         title: (row) => (row.Machine ? `NodeId: ${row.Machine}` : ""),
+        ariaLabel: (row) => {
+            if (!row.Machine) return "";
+            const name = machineNameOf(row.Machine);
+            return name && name !== row.Machine ? `${name}, NodeId ${row.Machine}` : row.Machine;
+        },
     },
     { label: "Detail", value: (row) => row.Detail ?? "" },
 ];
@@ -396,7 +411,7 @@ function renderAlarms() {
     showSelectionWarning();
     const rows = Array.from(state.conditions.values()).sort((a, b) => b.LastSeen - a.LastSeen);
     elements.alarmCount.textContent = `(${rows.length})`;
-    renderTable(elements.alarms, conditionColumns, rows, "No alarm or deviation condition is active in the current snapshot.");
+    renderTable(elements.alarms, conditionColumns, rows, "No alarm or deviation condition is active in the current snapshot.", "Active alarm and deviation conditions");
 }
 
 function renderEvents() {
@@ -409,7 +424,7 @@ function renderEvents() {
     showSelectionWarning();
     const rows = state.events.slice(0, MAX_RENDERED_EVENTS);
     elements.eventCount.textContent = `(${state.events.length}${state.events.length > rows.length ? ` of ${MAX_EVENTS} kept` : ""})`;
-    renderTable(elements.events, eventColumns, rows, "No observations recorded yet - types use OPC UA terms but are derived from API snapshots, not replayed notifications.");
+    renderTable(elements.events, eventColumns, rows, "No observations recorded yet - types use OPC UA terms but are derived from API snapshots, not replayed notifications.", "Observed changes");
 }
 
 function observeSnapshot(machines, server, now) {
@@ -448,10 +463,28 @@ function observeSnapshot(machines, server, now) {
     }
 }
 
+function renderSkeletons(count = 6) {
+    elements.machines.replaceChildren();
+    for (let index = 0; index < count; index += 1) {
+        const card = node("article", "card");
+        card.setAttribute("aria-hidden", "true");
+        card.append(
+            node("div", "skeleton skeleton-title"),
+            node("div", "skeleton skeleton-line"),
+            node("div", "skeleton skeleton-line"),
+            node("div", "skeleton skeleton-button"),
+        );
+        elements.machines.append(card);
+    }
+}
+
 function renderMachines() {
     const activeNode = document.activeElement?.dataset.machineId;
     elements.machines.replaceChildren();
-    if (!state.machines) return;
+    if (!state.machines) {
+        renderSkeletons();
+        return;
+    }
     const query = elements.search.value.trim().toLocaleLowerCase();
     const matches = state.machines.filter((machine) => {
         const searchable = [nameOf(machine), machine.NodeId, ...Object.values(machine.Identification || {})];
