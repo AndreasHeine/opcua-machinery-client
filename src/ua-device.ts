@@ -162,7 +162,6 @@ export class OpcUaDeviceProxyClass {
     private foundMachines: Set<string> = new Set<string>()
     private machines: Map<string, UaMachineryMachine> = new Map()
     private _summery: object = Object.create({})
-    private _reinitializing: boolean = false
     private _relatedNodeIdMap: Map<string, UaMachineryMachine | UaMachineryComponent | UaProcessValue> = new Map()
     /* owning Machine per related NodeId - model changes re-discover a whole Machine, not one model */
     private _owningMachineByNodeId: Map<string, UaMachineryMachine> = new Map()
@@ -236,10 +235,6 @@ export class OpcUaDeviceProxyClass {
         this.client.on("timed_out_request", (request: any) => {
             console.warn(`OPC UA Client: request timed out! request='${request}'`)
         })
-    }
-
-    get reinitializing() {
-        return this._reinitializing
     }
 
     get summery() {
@@ -666,15 +661,6 @@ export class OpcUaDeviceProxyClass {
         console.log(`OPC UA Client: diconnecting!`)
         await this.client.disconnect()
         this.clearAllIntervals()
-    }
-
-    async reinitialize() {
-        console.warn("OPC UA Client: reinitializing")
-        this._reinitializing = true
-        await this.disconnect()
-        await this.initialize()
-        console.warn("OPC UA Client: reinitializing completed!")
-        this._reinitializing = false
     }
 
     private async setupChangeEvents() {
