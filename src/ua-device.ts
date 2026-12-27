@@ -1039,10 +1039,16 @@ export class OpcUaDeviceProxyClass {
             nodeId: "i=2259",
             attributeId: AttributeIds.Value
         })
-        if (isStatusCodeGoodish(dv.statusCode)) {
+        /*
+         * dv.value is null when the server answers without a Value field (OPC 10000-4 makes
+         * DataValue.Value optional): keep the fail-closed default (ServerState.Unknown) instead
+         * of storing null, and log without dereferencing - a throw here lands in initialize()
+         * and kills the process.
+         */
+        if (isStatusCodeGoodish(dv.statusCode) && dv.value !== null) {
             this.serverState = dv.value.value
         }
-        console.log(`OPC UA Client: read i=2259 [Server_ServerStatus_State] Value '${dv.value.value}' StatusCode '${dv.statusCode.name}'`)
+        console.log(`OPC UA Client: read i=2259 [Server_ServerStatus_State] Value '${dv.value?.value ?? null}' StatusCode '${dv.statusCode.name}'`)
     }
 
     private async readServerStatus() {
@@ -1051,10 +1057,10 @@ export class OpcUaDeviceProxyClass {
             nodeId: "i=2256",
             attributeId: AttributeIds.Value
         })
-        if (isStatusCodeGoodish(dv.statusCode)) {
+        if (isStatusCodeGoodish(dv.statusCode) && dv.value !== null) {
             this.serverStatus = dv.value.value
         }
-        console.log(`OPC UA Client: read i=2256 [Server_ServerStatus] Value '${JSON.stringify(dv.value.value)}' StatusCode '${dv.statusCode.name}'`)
+        console.log(`OPC UA Client: read i=2256 [Server_ServerStatus] Value '${JSON.stringify(dv.value?.value ?? null)}' StatusCode '${dv.statusCode.name}'`)
     }
 
     private async readServiceLevel() {
@@ -1063,10 +1069,10 @@ export class OpcUaDeviceProxyClass {
             nodeId: "i=2267",
             attributeId: AttributeIds.Value
         })
-        if (isStatusCodeGoodish(dv.statusCode)) {
+        if (isStatusCodeGoodish(dv.statusCode) && dv.value !== null) {
             this.serviceLevel = dv.value.value
         }
-        console.log(`OPC UA Client: read i=2267 [Server_ServiceLevel] Value '${dv.value.value}' StatusCode '${dv.statusCode.name}'`)
+        console.log(`OPC UA Client: read i=2267 [Server_ServiceLevel] Value '${dv.value?.value ?? null}' StatusCode '${dv.statusCode.name}'`)
     }
 
     private async readNameSpaceArray() {
@@ -1075,10 +1081,10 @@ export class OpcUaDeviceProxyClass {
             nodeId: "i=2255",
             attributeId: AttributeIds.Value
         })
-        if (isStatusCodeGoodish(dv.statusCode)) {
+        if (isStatusCodeGoodish(dv.statusCode) && dv.value !== null) {
             this.namespaceArray = dv.value.value
         }
-        console.log(`OPC UA Client: read i=2255 [Server_NamespaceArray] Value '[${dv.value.value}]' StatusCode '${dv.statusCode.name}'`)
+        console.log(`OPC UA Client: read i=2255 [Server_NamespaceArray] Value '[${dv.value?.value}]' StatusCode '${dv.statusCode.name}'`)
     }
 
     private async readDeviceLimits() {
@@ -1121,13 +1127,14 @@ export class OpcUaDeviceProxyClass {
             }
         ])
 
-        if (isStatusCodeGoodish(readResults[0].statusCode)) this.deviceLimits.set("MaxSubscriptionsPerSession", readResults[0].value.value)
-        if (isStatusCodeGoodish(readResults[1].statusCode)) this.deviceLimits.set("MaxMonitoredItemsPerSubscription", readResults[1].value.value)
-        if (isStatusCodeGoodish(readResults[2].statusCode)) this.deviceLimits.set("MaxMonitoredItemsPerCall", readResults[2].value.value)
-        if (isStatusCodeGoodish(readResults[3].statusCode)) this.deviceLimits.set("MaxNodesPerMethodCall", readResults[3].value.value)
-        if (isStatusCodeGoodish(readResults[4].statusCode)) this.deviceLimits.set("MaxNodesPerRead", readResults[4].value.value)
-        if (isStatusCodeGoodish(readResults[5].statusCode)) this.deviceLimits.set("MaxNodesPerTranslateBrowsePathsToNodeIds", readResults[5].value.value)
-        if (isStatusCodeGoodish(readResults[6].statusCode)) this.deviceLimits.set("MaxNodesPerWrite", readResults[6].value.value)
+        /* valueless answers keep the limit unset - consumers guard with `> 0` and degrade to "no server cap" */
+        if (isStatusCodeGoodish(readResults[0].statusCode) && readResults[0].value !== null) this.deviceLimits.set("MaxSubscriptionsPerSession", readResults[0].value.value)
+        if (isStatusCodeGoodish(readResults[1].statusCode) && readResults[1].value !== null) this.deviceLimits.set("MaxMonitoredItemsPerSubscription", readResults[1].value.value)
+        if (isStatusCodeGoodish(readResults[2].statusCode) && readResults[2].value !== null) this.deviceLimits.set("MaxMonitoredItemsPerCall", readResults[2].value.value)
+        if (isStatusCodeGoodish(readResults[3].statusCode) && readResults[3].value !== null) this.deviceLimits.set("MaxNodesPerMethodCall", readResults[3].value.value)
+        if (isStatusCodeGoodish(readResults[4].statusCode) && readResults[4].value !== null) this.deviceLimits.set("MaxNodesPerRead", readResults[4].value.value)
+        if (isStatusCodeGoodish(readResults[5].statusCode) && readResults[5].value !== null) this.deviceLimits.set("MaxNodesPerTranslateBrowsePathsToNodeIds", readResults[5].value.value)
+        if (isStatusCodeGoodish(readResults[6].statusCode) && readResults[6].value !== null) this.deviceLimits.set("MaxNodesPerWrite", readResults[6].value.value)
 
         console.log(`OPC UA Client: UaDeviceLimits '${JSON.stringify(Object.fromEntries(this.deviceLimits.entries()), null, "\t")}'`)
     }
@@ -1138,10 +1145,10 @@ export class OpcUaDeviceProxyClass {
             nodeId: "i=2269",
             attributeId: AttributeIds.Value
         })
-        if (isStatusCodeGoodish(dv.statusCode)) {
+        if (isStatusCodeGoodish(dv.statusCode) && dv.value !== null) {
             this.serverProfileArray = dv.value.value
         }
-        console.log(`OPC UA Client: read i=2269 [Server_ServerCapabilities_ServerProfileArray] Value '[${dv.value.value}]' StatusCode '${dv.statusCode.name}'`)
+        console.log(`OPC UA Client: read i=2269 [Server_ServerCapabilities_ServerProfileArray] Value '[${dv.value?.value}]' StatusCode '${dv.statusCode.name}'`)
     }   
 
     private getNamespaceIndex(uri: string): number | undefined {
