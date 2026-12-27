@@ -380,22 +380,31 @@ export class OpcUaDeviceProxyClass {
             })
         })
         console.log(`OPC UA Client: add ServerState and ServiceLevel to Subscription!`)
-        this.subscription.monitorItems([
+        /*
+         * Awaited + caught: an unhandled rejection here would exit the process (main.ts), and a silent
+         * failure would leave ServerStatus/ServiceLevel stale with no signal. The related-variable path
+         * catches per chunk for the same reason.
+         */
+        try {
+            await this.subscription.monitorItems([
+                    {
+                        nodeId: "i=2256",
+                        attributeId: AttributeIds.Value
+                    },
+                    {
+                        nodeId: "i=2267",
+                        attributeId: AttributeIds.Value
+                    }
+                ],
                 {
-                    nodeId: "i=2256",
-                    attributeId: AttributeIds.Value
+                    samplingInterval: config.serverSamplingIntervalMs,
+                    queueSize: 1
                 },
-                {
-                    nodeId: "i=2267",
-                    attributeId: AttributeIds.Value
-                }
-            ],
-            {
-                samplingInterval: config.serverSamplingIntervalMs,
-                queueSize: 1
-            },
-            TimestampsToReturn.Both
-        )
+                TimestampsToReturn.Both
+            )
+        } catch (error) {
+            console.error(`OPC UA Client: monitoring ServerState/ServiceLevel failed: ${(error as Error).stack ?? error}`)
+        }
     }
 
     async initialize() {
