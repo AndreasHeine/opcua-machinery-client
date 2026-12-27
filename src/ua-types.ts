@@ -5,7 +5,6 @@ import {
     ClientSession,
     DataValue,
     LocalizedText,
-    NodeClass,
     QualifiedName,
     ReferenceDescription,
     ReferenceTypeIds,
@@ -196,28 +195,6 @@ export class UaTypeResolver {
         return this.chainOf(typeDefinitionNodeId)
     }
 
-    /* All HasSubtype children of a TypeDefinition (used to enumerate vendor subtypes). */
-    async subtypesOf(typeDefinitionNodeId: string): Promise<ReferenceDescription[]> {
-        const browseResult = await this.session.browse({
-            nodeId: typeDefinitionNodeId,
-            browseDirection: BrowseDirection.Forward,
-            referenceTypeId: ReferenceTypeIds.HasSubtype,
-            includeSubtypes: false,
-        } as BrowseDescriptionLike)
-        return browseResult.references ?? []
-    }
-
-    /* HasInterface targets of a TypeDefinition (OPC 40001-1 nameplate interfaces). */
-    async interfacesOf(typeDefinitionNodeId: string): Promise<ReferenceDescription[]> {
-        const browseResult = await this.session.browse({
-            nodeId: typeDefinitionNodeId,
-            browseDirection: BrowseDirection.Forward,
-            referenceTypeId: ReferenceTypeIds.HasInterface,
-            includeSubtypes: false,
-        } as BrowseDescriptionLike)
-        return browseResult.references ?? []
-    }
-
     /*
      * Resolve an instance and test it against a list of spec TypeRefs.
      * `refs` are checked in the given order, so callers control precedence.
@@ -251,13 +228,6 @@ export class UaTypeResolver {
             chain,
             namespaceUri: chain.length > 0 ? this.namespaceUriOf(namespaceIndexOf(chain[0].nodeId)) : null,
         }
-    }
-
-    /* Convenience for the "is this a Variable/Object/Method?" question. */
-    async nodeClassOf(nodeId: string): Promise<NodeClass | null> {
-        const readResult: DataValue = await this.session.read({ nodeId, attributeId: AttributeIds.NodeClass })
-        if (!isStatusCodeGoodish(readResult.statusCode)) return null
-        return readResult.value.value as NodeClass
     }
 
     /* Human readable chain for the startup log. */

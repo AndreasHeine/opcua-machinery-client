@@ -141,30 +141,8 @@ export async function browseOrganized(session: ClientSession, nodeId: string): P
     return browseChildren(session, nodeId, { referenceTypeId: ReferenceTypeIds.Organizes })
 }
 
-/* Hierarchical children (HasComponent / HasProperty / HasAddIn / Organizes / HasSubtype ...) */
-export async function browseHierarchicalChildren(session: ClientSession, nodeId: string): Promise<UaRef[]> {
-    return browseChildren(session, nodeId, { referenceTypeId: ReferenceTypeIds.HierarchicalReferences })
-}
-
 /* Convenience for the "one well-known child" case (DefaultInstanceBrowseName lookups). */
 export async function browseChildByBrowseName(session: ClientSession, nodeId: string, browseName: string, referenceTypeId: number = ReferenceTypeIds.HasComponent): Promise<UaRef | null> {
     const children = await browseChildren(session, nodeId, { referenceTypeId, browseName })
     return children.length === 0 ? null : children[0]
-}
-
-/* Collect the canonical NodeId strings of every hierarchical descendant (bounded). */
-export async function collectDescendants(session: ClientSession, nodeId: string, maxDepth: number = 4): Promise<string[]> {
-    const found = new Set<string>()
-    const queue: { nodeId: string; depth: number }[] = [{ nodeId, depth: 0 }]
-    while (queue.length > 0) {
-        const current = queue.shift()!
-        if (current.depth >= maxDepth) continue
-        const children = await browseHierarchicalChildren(session, current.nodeId)
-        for (const child of children) {
-            if (found.has(child.nodeId)) continue
-            found.add(child.nodeId)
-            queue.push({ nodeId: child.nodeId, depth: current.depth + 1 })
-        }
-    }
-    return Array.from(found)
 }
