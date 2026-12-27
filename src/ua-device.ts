@@ -103,7 +103,7 @@ const optionsInitial: OPCUAClientOptions = {
     clientName: `opcua-machinery-client-${new Date().valueOf()}`,
     endpointMustExist: false,
 
-    requestedSessionTimeout: config.requestTimeoutMs,
+    requestedSessionTimeout: config.sessionTimeoutMs,
     keepSessionAlive: true,
     keepPendingSessionsOnDisconnect: false,
 

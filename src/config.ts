@@ -37,7 +37,8 @@ export type AppConfig = {
     discoveryConcurrency: number
     /* inner discovery loops (blocks / monitoring entries / jobs / job methods) run with half of it */
     discoveryInnerConcurrency: number
-    requestTimeoutMs: number
+    /* timeout requested in CreateSession (a session lifetime, not a per-request timeout) */
+    sessionTimeoutMs: number
     initRetryDelayMs: number
     logLevel: "debug" | "info" | "warn" | "error"
 }
@@ -69,7 +70,7 @@ export const config: AppConfig = {
     modelChangeRescanDebounceMs: toNumber(process.env.MODEL_CHANGE_RESCAN_DEBOUNCE_MS, 5_000),
     discoveryConcurrency,
     discoveryInnerConcurrency: Math.max(1, Math.floor(discoveryConcurrency / 2)),
-    requestTimeoutMs: toNumber(process.env.REQUEST_TIMEOUT_MS, 30 * 60 * 1000),
+    sessionTimeoutMs: toNumber(process.env.SESSION_TIMEOUT_MS, 30 * 60 * 1000),
     initRetryDelayMs: toNumber(process.env.INIT_RETRY_DELAY_MS, 10_000),
     logLevel,
 };

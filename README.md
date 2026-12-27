@@ -179,7 +179,7 @@ the source:
 | `MAX_MONITORED_ITEMS_PER_REQUEST` | `500` | chunk size for `monitorItems` requests |
 | `MODEL_CHANGE_RESCAN_DEBOUNCE_MS` | `5000` | debounce for model-change-triggered re-scans |
 | `DISCOVERY_CONCURRENCY` | `4` | machines loaded in parallel during the initial scan and re-scan (inner loops — blocks, monitoring entries, jobs, job methods — use half of it) |
-| `REQUEST_TIMEOUT_MS` | `1800000` | OPC UA request timeout |
+| `SESSION_TIMEOUT_MS` | `1800000` | session timeout requested in CreateSession |
 | `INIT_RETRY_DELAY_MS` | `10000` | retry delay when initialization fails |
 | `LOG_LEVEL` | `info` | `debug` / `info` / `warn` / `error` |
 | `UA_TRACE_REQUESTS_MS` | *(off)* | log every browse/read that takes at least this many ms — the first tool to use when discovery feels slow (tells client-side waits apart from slow server answers) |
