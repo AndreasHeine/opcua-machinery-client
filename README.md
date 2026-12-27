@@ -37,6 +37,8 @@ explicitly out of scope — it is a demo/reference tool, not a hardened client.
 Open `http://localhost:3000/` after starting the client (Docker: `http://localhost:8080/`).
 The dashboard uses the same-origin REST API to show searchable machines, their spec-matched building
 blocks, components, process values, jobs and extensions (foreign/vendor candidates). Select a machine for details.
+The interface is styled with CSS custom-property design tokens and follows the operating system's
+light/dark color scheme preference.
 Server-wide specification coverage remains available through `GET /coverage`.
 
 The dashboard polls every 10 seconds. It shows the last complete API fetch separately from the

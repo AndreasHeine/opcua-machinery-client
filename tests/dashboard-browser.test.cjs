@@ -114,6 +114,8 @@ test("dashboard preserves interactions and reports snapshot and job quality", {
             ready = await evaluate("document.querySelectorAll('.detail-button').length === 2");
         }
         assert.ok(ready, "dashboard did not load");
+        assert.equal(await evaluate("document.querySelector('.skeleton')"), null, "skeletons should be replaced once data arrived");
+        assert.equal(await evaluate("document.querySelector('meta[name=\"color-scheme\"]').content"), "light dark");
         assert.match(await evaluate("document.querySelector('[data-machine-id=\"job-machine\"]').closest('.card').innerText"), /3 extensions/);
         assert.equal(await evaluate("document.querySelector('#coverage')"), null);
         assert.equal(await evaluate("document.querySelector('#errors').hidden"), true);
@@ -256,6 +258,18 @@ test("dashboard preserves interactions and reports snapshot and job quality", {
         assert.match(eventsAfterValue, /DataChange.*Job machine.*Temperature/);
         assert.match(await evaluate("document.querySelector('#alarms').innerText"), /120[.,]123 °C/);
         assert.match(await evaluate("[...document.querySelectorAll('#events td')].find((cell) => cell.textContent === 'Job machine').title"), /job-machine/);
+
+        /* Table semantics, accessible type hints and tabular numerals. */
+        assert.equal(await evaluate("document.querySelector('#events th').scope"), "col");
+        assert.match(await evaluate("document.querySelector('#events table caption').textContent"), /Observed changes/);
+        assert.ok(await evaluate("[...document.querySelectorAll('#events td')].find((cell) => cell.textContent === 'DataChange').getAttribute('aria-label').startsWith('DataChange -')"));
+        assert.match(await evaluate("getComputedStyle(document.querySelector('#events td')).fontVariantNumeric"), /tabular-nums/);
+
+        /* Dark mode follows the OS preference. */
+        await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "dark" }] }, sessionId);
+        assert.equal(await evaluate("getComputedStyle(document.body).backgroundColor"), "rgb(13, 23, 32)");
+        await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "light" }] }, sessionId);
+        assert.equal(await evaluate("getComputedStyle(document.body).backgroundColor"), "rgb(243, 246, 248)");
 
         jobMachine.ProcessValues[0].Status.ValueName = "WITHIN_TOLERANCE - Value is in tolerance";
         await evaluate("refresh()");
