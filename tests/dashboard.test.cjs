@@ -32,7 +32,7 @@ after(async () => {
 test("serves dashboard assets alongside the existing machine API", async () => {
     const page = await fetch(`${base}/`);
     assert.equal(page.status, 200);
-    assert.match(await page.text(), /Machine overview/);
+    assert.match(await page.text(), /Machines overview/);
     for (const asset of ["/dashboard.css", "/dashboard.js"]) {
         assert.equal((await fetch(`${base}${asset}`)).status, 200);
     }

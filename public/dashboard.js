@@ -224,7 +224,7 @@ function observeConditions(machine, now, seenKeys) {
         if (!active) {
             const previous = state.conditions.get(key);
             if (previous) {
-                pushEvent({ At: now, Kind: "Condition cleared", Machine: machine.NodeId, Detail: `${previous.Condition} → ${name ?? "normal"}` });
+                pushEvent({ At: now, Kind: "Condition inactive", Machine: machine.NodeId, Detail: `${previous.Condition} → ${name ?? "normal"}` });
                 state.conditions.delete(key);
             }
             continue;
@@ -233,7 +233,7 @@ function observeConditions(machine, now, seenKeys) {
         if (previous === undefined || previous.Condition !== name) {
             pushEvent({
                 At: now,
-                Kind: previous === undefined ? "Alarm active" : "Condition changed",
+                Kind: previous === undefined ? "Condition active" : "Condition state changed",
                 Machine: machine.NodeId,
                 Detail: `${nameOf(processValue)}: ${status.ValueName ?? name}`,
             });
@@ -255,7 +255,7 @@ function observeConditions(machine, now, seenKeys) {
             const previous = state.conditions.get(key);
             if (Active) {
                 if (previous === undefined) {
-                    pushEvent({ At: now, Kind: "Alarm active", Machine: machine.NodeId, Detail: `${nameOf(processValue)}: ${alarm.BrowseName ?? nameOf(alarm)}` });
+                    pushEvent({ At: now, Kind: "Condition active", Machine: machine.NodeId, Detail: `${nameOf(processValue)}: ${alarm.BrowseName ?? nameOf(alarm)}` });
                 }
                 state.conditions.set(key, {
                     Machine: nameOf(machine), MachineNodeId: machine.NodeId, ProcessValue: nameOf(processValue),
@@ -264,12 +264,12 @@ function observeConditions(machine, now, seenKeys) {
                     StatusCode: null, Detail, Since: previous?.Since ?? now, LastSeen: now, Count: (previous?.Count ?? 0) + 1,
                 });
             } else if (previous) {
-                pushEvent({ At: now, Kind: "Condition cleared", Machine: machine.NodeId, Detail: `${nameOf(processValue)}: ${alarm.BrowseName ?? nameOf(alarm)}` });
+                pushEvent({ At: now, Kind: "Condition inactive", Machine: machine.NodeId, Detail: `${nameOf(processValue)}: ${alarm.BrowseName ?? nameOf(alarm)}` });
                 state.conditions.delete(key);
             }
         }
     }
-    /* Value changes of subscribed ProcessValues. */
+    /* DataChange: value diffs of subscribed ProcessValues between snapshots. */
     for (const processValue of machine.ProcessValues || []) {
         const actual = processValue.ActualValue?.Value;
         if (actual === undefined || actual === null) continue;
@@ -277,7 +277,7 @@ function observeConditions(machine, now, seenKeys) {
         const previous = state.values.get(key);
         if (previous !== undefined && previous !== actual.Value) {
             pushEvent({
-                At: now, Kind: "Value change", Machine: machine.NodeId,
+                At: now, Kind: "DataChange", Machine: machine.NodeId,
                 Detail: `${nameOf(processValue)}: ${text(previous)} → ${text(actual.Value)}${unitOf(processValue) ? ` ${unitOf(processValue)}` : ""}`,
             });
         }
@@ -301,6 +301,8 @@ function renderTable(parent, columns, rows, emptyText) {
         const line = node("tr");
         for (const column of columns) {
             const cell = node("td", column.className?.(row) ?? "", column.value(row));
+            const title = column.title?.(row);
+            if (title) cell.title = title;
             line.append(cell);
         }
         body.append(line);
@@ -322,9 +324,47 @@ const conditionColumns = [
     { label: "Observations", value: (row) => `${row.Count}` },
 ];
 
+/* OPC UA terminology for the Events Type column. All kinds are derived by
+   diffing API snapshots in the browser - none is a replayed server
+   notification - so every entry carries a hint that says so. */
+const KIND_META = {
+    "DataChange": {
+        className: "type-data",
+        hint: "DataChange - a subscribed variable's value differs from the previous API snapshot (OPC 10000-4 DataChangeNotification analogue, observed by polling).",
+    },
+    "Condition active": {
+        className: "state-active",
+        hint: "Condition active - an alarm or limit condition became active (A&C: a Condition whose ActiveState is true), derived from polled condition state.",
+    },
+    "Condition state changed": {
+        className: "type-condition",
+        hint: "Condition state changed - the condition transitioned to another state (A&C condition states), derived from polled condition data.",
+    },
+    "Condition inactive": {
+        className: "state-clear",
+        hint: "Condition inactive - the condition returned to its normal (inactive) state, derived from polled condition data.",
+    },
+    "Last message": {
+        className: "type-message",
+        hint: "The machine's last reported message (MachineryItemState / MachineryOperationMode) changed between API snapshots.",
+    },
+    "Address space changed": {
+        className: "type-discovery",
+        hint: "Address space changed - a machine appeared or disappeared between API snapshots (information-model change observed via browsing).",
+    },
+    "Session": {
+        className: "type-session",
+        hint: "Session - the client session's connection state to the OPC UA server changed.",
+    },
+};
+
 const eventColumns = [
     { label: "Time", value: (row) => timeOf(row.At) },
-    { label: "Type", value: (row) => row.Kind, className: (row) => (row.Kind === "Alarm active" ? "state-active" : row.Kind === "Condition cleared" ? "state-clear" : "") },
+    {
+        label: "Type", value: (row) => row.Kind,
+        className: (row) => KIND_META[row.Kind]?.className ?? "",
+        title: (row) => KIND_META[row.Kind]?.hint ?? "",
+    },
     { label: "Machine", value: (row) => row.Machine ?? "Server" },
     { label: "Detail", value: (row) => row.Detail ?? "" },
 ];
@@ -352,21 +392,21 @@ function renderEvents() {
     showSelectionWarning();
     const rows = state.events.slice(0, MAX_RENDERED_EVENTS);
     elements.eventCount.textContent = `(${state.events.length}${state.events.length > rows.length ? ` of ${MAX_EVENTS} kept` : ""})`;
-    renderTable(elements.events, eventColumns, rows, "No events observed yet - the dashboard records changes as it polls the API.");
+    renderTable(elements.events, eventColumns, rows, "No observations recorded yet - types use OPC UA terms but are derived from API snapshots, not replayed notifications.");
 }
 
 function observeSnapshot(machines, server, now) {
     const ids = new Set(machines.map((machine) => machine.NodeId));
     for (const id of state.machineIds) {
-        if (!ids.has(id)) pushEvent({ At: now, Kind: "Machine removed", Machine: id });
+        if (!ids.has(id)) pushEvent({ At: now, Kind: "Address space changed", Machine: id, Detail: "machine removed" });
     }
     for (const id of ids) {
-        if (!state.machineIds.has(id)) pushEvent({ At: now, Kind: "Machine added", Machine: id });
+        if (!state.machineIds.has(id)) pushEvent({ At: now, Kind: "Address space changed", Machine: id, Detail: "machine added" });
     }
     state.machineIds = ids;
     const connected = Boolean(server?.Connected);
     if (state.connected !== null && state.connected !== connected) {
-        pushEvent({ At: now, Kind: "Connection", Detail: connected ? "connected" : "disconnected" });
+        pushEvent({ At: now, Kind: "Session", Detail: connected ? "connected" : "disconnected" });
     }
     state.connected = connected;
 
@@ -378,7 +418,7 @@ function observeSnapshot(machines, server, now) {
     for (const key of Array.from(state.conditions.keys())) {
         if (!seenKeys.has(key)) {
             const condition = state.conditions.get(key);
-            pushEvent({ At: now, Kind: "Condition cleared", Machine: condition.MachineNodeId, Detail: `${condition.ProcessValue}: ${condition.Condition}` });
+            pushEvent({ At: now, Kind: "Condition inactive", Machine: condition.MachineNodeId, Detail: `${condition.ProcessValue}: ${condition.Condition}` });
             state.conditions.delete(key);
         }
     }
