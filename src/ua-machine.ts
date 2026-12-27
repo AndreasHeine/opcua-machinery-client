@@ -23,7 +23,8 @@ import {
 } from "./ua-spec";
 import { PROCESS_VALUE_INSTANCE_NAME_PREFIX, PROCESS_VALUE_TYPES } from "./ua-spec-processvalues";
 import { JOB_MANAGEMENT_CANDIDATE_NAMES, JOB_MANAGEMENT_TYPE_REFS } from "./ua-spec-jobs";
-import { log } from "./config";
+import { mapWithConcurrency } from "./ua-concurrency";
+import { config, log } from "./config";
 
 /*
  * OPC 40001-1 MachineryItem (the Object discovered under the Machines folder).
@@ -52,6 +53,17 @@ import { log } from "./config";
 const MONITORING_SUBFOLDER_NAMES: string[] = (
     BUILDING_BLOCKS.find((block) => block.key === "monitoring") ?? { members: [] }
 ).members.map((member) => member.browseName)
+
+/*
+ * A monitoring candidate that is not a ProcessValueType, collected during the monitoring walk and
+ * loaded concurrently afterwards (see loadForeignMonitoring).
+ */
+type ForeignMonitoringCandidate = {
+    ref: UaRef
+    match: TypeMatch
+    foundUnder: string
+    reason: string
+}
 
 export class UaMachineryMachine {
 
@@ -175,17 +187,25 @@ export class UaMachineryMachine {
     }
 
     async initialize() {
-        const attributes = await readAttributes(this.session, this.nodeId, [
-            AttributeIds.DisplayName,
-            AttributeIds.BrowseName,
-            AttributeIds.Description,
+        /*
+         * The three pre-reads are independent of each other - only discoverMetaData() needs their
+         * results - so they run concurrently and save one round trip each on a remote server.
+         */
+        const [attributes, addIns, components] = await Promise.all([
+            readAttributes(this.session, this.nodeId, [
+                AttributeIds.DisplayName,
+                AttributeIds.BrowseName,
+                AttributeIds.Description,
+            ]),
+            browseAddIns(this.session, this.nodeId),
+            browseComponents(this.session, this.nodeId),
+            this.loadMachineTypeDefinition(),
         ])
         this.attributes.set("DisplayName", attributes[0].value)
         this.attributes.set("BrowseName", attributes[1].value)
         this.attributes.set("Description", attributes[2].value)
-        await this.loadMachineTypeDefinition()
-        this._addIns = await browseAddIns(this.session, this.nodeId)
-        this._components = await browseComponents(this.session, this.nodeId)
+        this._addIns = addIns
+        this._components = components
         this._addIns.forEach((reference) => this._relatedNodeIds.add(reference.nodeId))
         this._components.forEach((reference) => this._relatedNodeIds.add(reference.nodeId))
         await this.discoverMetaData()
@@ -224,10 +244,19 @@ export class UaMachineryMachine {
     }
 
     async discoverMetaData() {
-        await this.loadMachineComponents()
-        await this.discoverBuildingBlocks()
-        await this.discoverMonitoringContent()
-        await this.discoverJobs()
+        /*
+         * Per-phase timing (debug log): discovery is round-trip-latency bound, so knowing which
+         * phase dominates a machine's load is the first step for any further tuning.
+         */
+        const timed = async (phase: string, work: () => Promise<void>) => {
+            const startedAt = Date.now()
+            await work()
+            log.debug(`OPC UA Client: machine '${this.nodeId}' discovery phase '${phase}' took ${Date.now() - startedAt}ms`)
+        }
+        await timed("components", () => this.loadMachineComponents())
+        await timed("blocks", () => this.discoverBuildingBlocks())
+        await timed("monitoring", () => this.discoverMonitoringContent())
+        await timed("jobs", () => this.discoverJobs())
     }
 
     /*
@@ -298,6 +327,13 @@ export class UaMachineryMachine {
     async discoverMonitoringContent() {
         const processValueRefs = new Map<string, UaRef>()
         const seen = new Set<string>()
+        /*
+         * Foreign candidates are collected during the walk and loaded concurrently afterwards:
+         * the walk itself stays sequential because the `seen` set and the recursion order define
+         * what gets reported, but the entry loads (browse children + read their values) are
+         * independent round trips and dominate this phase on monitoring-heavy machines.
+         */
+        const foreignCandidates: ForeignMonitoringCandidate[] = []
         for (const block of this.blocks.values()) {
             if (block.spec.key !== "monitoring") continue
             this._relatedNodeIds.add(block.ref.nodeId)
@@ -306,6 +342,7 @@ export class UaMachineryMachine {
                 `Monitoring block '${block.ref.browseName}' [${block.ref.nodeId}]`,
                 processValueRefs,
                 seen,
+                foreignCandidates,
                 0,
             )
         }
@@ -314,24 +351,25 @@ export class UaMachineryMachine {
          * 'ProcessValue_2' on ns=33;i=5044 in a foreign namespace): the spec DefaultInstanceBrowseName
          * prefix marks them as monitoring candidates that must be classified, not silently skipped.
          */
-        for (const ref of [...this._addIns, ...this._components, ...this._blockCandidateRefs]) {
-            if (seen.has(ref.nodeId) || !ref.browseName.startsWith(PROCESS_VALUE_INSTANCE_NAME_PREFIX)) continue
-            seen.add(ref.nodeId)
-            const match = await this.resolver.match(ref.nodeId, [PROCESS_VALUE_TYPES.processValueType])
+        const lookalikes = [...this._addIns, ...this._components, ...this._blockCandidateRefs]
+            .filter((ref) => !seen.has(ref.nodeId) && ref.browseName.startsWith(PROCESS_VALUE_INSTANCE_NAME_PREFIX))
+        lookalikes.forEach((ref) => seen.add(ref.nodeId))
+        const lookalikeMatches = await mapWithConcurrency(lookalikes, config.discoveryInnerConcurrency, (ref) => this.resolver.match(ref.nodeId, [PROCESS_VALUE_TYPES.processValueType]))
+        lookalikes.forEach((ref, index) => {
+            const match = lookalikeMatches[index]
             if (match.ref !== undefined) {
                 processValueRefs.set(ref.nodeId, ref)
             } else {
-                await this.reportForeignMonitoring(
+                foreignCandidates.push({
                     ref,
                     match,
-                    `direct child of machine '${this.nodeId}'`,
-                    `BrowseName looks like a '${PROCESS_VALUE_INSTANCE_NAME_PREFIX}...' instance but the TypeDefinition chain does not reach the 40001-2 ProcessValueType of namespace '${NAMESPACES.processValues}'`,
-                )
+                    foundUnder: `direct child of machine '${this.nodeId}'`,
+                    reason: `BrowseName looks like a '${PROCESS_VALUE_INSTANCE_NAME_PREFIX}...' instance but the TypeDefinition chain does not reach the 40001-2 ProcessValueType of namespace '${NAMESPACES.processValues}'`,
+                })
             }
-        }
-        for (const nodeId of processValueRefs.keys()) {
-            await this.loadProcessValue(nodeId)
-        }
+        })
+        await this.loadForeignMonitoring(foreignCandidates)
+        await this.loadProcessValues(Array.from(processValueRefs.keys()))
     }
 
     /*
@@ -340,17 +378,27 @@ export class UaMachineryMachine {
      * (ChannelMonitoringType, Stacklight, MachineTool, ...) are reported as foreign entries including
      * their direct Variable values. Bounded at depth 2 below the block.
      */
-    private async scanMonitoringSubtree(nodeId: string, foundUnder: string, processValueRefs: Map<string, UaRef>, seen: Set<string>, depth: number) {
+    private async scanMonitoringSubtree(nodeId: string, foundUnder: string, processValueRefs: Map<string, UaRef>, seen: Set<string>, foreignCandidates: ForeignMonitoringCandidate[], depth: number) {
         if (depth > 2) return
-        const children = [
-            ...await browseComponents(this.session, nodeId),
-            ...await browseOrganized(this.session, nodeId),
-        ]
-        for (const child of children) {
-            if (seen.has(child.nodeId)) continue
+        /* The two browses are independent - run them concurrently. */
+        const [componentChildren, organizedChildren] = await Promise.all([
+            browseComponents(this.session, nodeId),
+            browseOrganized(this.session, nodeId),
+        ])
+        const children = [...componentChildren, ...organizedChildren]
+        /*
+         * The per-child type match is the expensive part on vendor-heavy trees (first HasSubtype
+         * chain walk per type, one round trip per level), and the children are independent -
+         * resolve the matches concurrently (bounded), then classify in browse order so the report
+         * stays deterministic.
+         */
+        const unseen = children.filter((child) => !seen.has(child.nodeId))
+        const matches = await mapWithConcurrency(unseen, config.discoveryInnerConcurrency, (child) => this.resolver.match(child.nodeId, [PROCESS_VALUE_TYPES.processValueType]))
+        for (let index = 0; index < unseen.length; index++) {
+            const child = unseen[index]
+            const match = matches[index]
             seen.add(child.nodeId)
             if (isMethodNode(child.nodeClass)) continue
-            const match = await this.resolver.match(child.nodeId, [PROCESS_VALUE_TYPES.processValueType])
             if (match.ref !== undefined) {
                 processValueRefs.set(child.nodeId, child)
                 continue
@@ -358,34 +406,59 @@ export class UaMachineryMachine {
             const isDeclaredSubfolder = MONITORING_SUBFOLDER_NAMES.includes(child.browseName)
             const isFolderLike = match.chain.some((entry) => entry.browseName === CORE_TYPES.folderType.browseName)
             if (depth < 2 && (isDeclaredSubfolder || isFolderLike)) {
-                await this.scanMonitoringSubtree(child.nodeId, `${foundUnder} -> '${child.browseName}' [${child.nodeId}]`, processValueRefs, seen, depth + 1)
+                await this.scanMonitoringSubtree(child.nodeId, `${foundUnder} -> '${child.browseName}' [${child.nodeId}]`, processValueRefs, seen, foreignCandidates, depth + 1)
                 continue
             }
-            await this.reportForeignMonitoring(child, match, foundUnder, "child of a Monitoring block but the TypeDefinition chain is not a ProcessValueType")
+            foreignCandidates.push({
+                ref: child,
+                match,
+                foundUnder,
+                reason: "child of a Monitoring block but the TypeDefinition chain is not a ProcessValueType",
+            })
         }
     }
 
-    private async reportForeignMonitoring(ref: UaRef, match: TypeMatch, foundUnder: string, reason: string) {
-        const entry = new UaForeignMonitoringType(this.session, this.resolver, ref, match, foundUnder, reason)
-        await entry.initialize()
-        this.foreignMonitoring.set(ref.nodeId, entry)
-        entry._relatedNodeIds.forEach((nodeId) => this._relatedNodeIds.add(nodeId))
-        log.debug(`OPC UA Client: machine '${this.nodeId}' foreign monitoring '${ref.nodeId}' TypeDefinition='${match.typeDefinition?.browseName ?? "?"}' (${reason})`)
+    /*
+     * Foreign monitoring entries are independent loads - run them concurrently (bounded by half of
+     * DISCOVERY_CONCURRENCY) but insert them in walk order, so the ForeignMonitoringTypes array in
+     * output.json stays stable across runs.
+     */
+    private async loadForeignMonitoring(candidates: ForeignMonitoringCandidate[]) {
+        const entries = await mapWithConcurrency(candidates, config.discoveryInnerConcurrency, async (candidate) => {
+            const entry = new UaForeignMonitoringType(this.session, this.resolver, candidate.ref, candidate.match, candidate.foundUnder, candidate.reason)
+            await entry.initialize()
+            return entry
+        })
+        candidates.forEach((candidate, index) => {
+            const entry = entries[index]
+            this.foreignMonitoring.set(candidate.ref.nodeId, entry)
+            entry._relatedNodeIds.forEach((nodeId) => this._relatedNodeIds.add(nodeId))
+            log.debug(`OPC UA Client: machine '${this.nodeId}' foreign monitoring '${candidate.ref.nodeId}' TypeDefinition='${candidate.match.typeDefinition?.browseName ?? "?"}' (${candidate.reason})`)
+        })
     }
 
     /*
      * A chain-matched ProcessValueType candidate. UaProcessValue.classifyInstance() throws when the chain
      * does not reach the spec ProcessValueType - that throw is the filter contract, warn and keep going.
+     * Returns the model (or null); inserting into this.monitoring is the caller's job (ordered bulk load).
      */
-    async loadProcessValue(id: string) {
+    async loadProcessValue(id: string): Promise<UaProcessValue | null> {
         try {
             const processValue = new UaProcessValue(this.session, id, this.resolver)
             await processValue.initialize()
-            this.monitoring.set(id, processValue)
             this._relatedNodeIds.add(id)
+            return processValue
         } catch (error) {
             log.warn(`OPC UA Client: error while loading ProcessValue -> ${(error as Error).message}`)
+            return null
         }
+    }
+
+    private async loadProcessValues(ids: string[]) {
+        const processValues = await mapWithConcurrency(ids, config.discoveryInnerConcurrency, (id) => this.loadProcessValue(id))
+        processValues.forEach((processValue, index) => {
+            if (processValue !== null) this.monitoring.set(ids[index], processValue)
+        })
     }
 
     /*
@@ -414,22 +487,33 @@ export class UaMachineryMachine {
             if (!candidateRefsById.has(ref.nodeId)) candidateRefsById.set(ref.nodeId, ref)
         }
         this._blockCandidateRefs = Array.from(candidateRefsById.values())
-        for (const ref of candidateRefsById.values()) {
+        /*
+         * Blocks are independent - classify and load them concurrently (bounded by half of
+         * DISCOVERY_CONCURRENCY), but insert in candidate order so the BuildingBlocks content of
+         * output.json stays stable across runs.
+         */
+        const candidates = this._blockCandidateRefs
+        const blocks = await mapWithConcurrency(candidates, config.discoveryInnerConcurrency, async (ref) => {
             const match = await this.resolver.match(ref.nodeId, ALL_BLOCK_TYPE_REFS)
             const spec = match.ref !== undefined
                 ? findBuildingBlockByTypeRef(match.ref)
                 : findBuildingBlockByBrowseName(ref.browseName)
             if (spec === undefined) {
                 log.debug(`OPC UA Client: machine '${this.nodeId}' child '${ref.nodeId}' TypeDefinition='${match.typeDefinition?.browseName ?? "?"}' is not an OPC 40001-1 building block, skipped`)
-                continue
+                return null
             }
             const block = new UaBuildingBlock(this.session, this.resolver, spec, ref, match)
             await block.initialize()
+            return block
+        })
+        candidates.forEach((ref, index) => {
+            const block = blocks[index]
+            if (block === null) return
             this.blocks.set(ref.nodeId, block)
             this._relatedNodeIds.add(ref.nodeId)
             block._relatedNodeIds.forEach((nodeId) => this._relatedNodeIds.add(nodeId))
             block._relatedVariableNodeIds.forEach((nodeId) => this._relatedVariableNodeIds.add(nodeId))
-        }
+        })
         this.wireBuildingBlocks()
     }
 
@@ -481,18 +565,22 @@ export class UaMachineryMachine {
      * as foreign - vertical companion-spec job content is out of the 40001-1/-2/-3 scope.
      */
     async discoverJobs() {
-        for (const ref of this._blockCandidateRefs) {
+        /*
+         * Candidates are independent - classify and load them concurrently (bounded), insert in
+         * candidate order so the Jobs content of output.json stays stable across runs.
+         */
+        type JobCandidateResult =
+            | { kind: "jobs"; jobs: UaJobManagement }
+            | { kind: "foreign"; entry: UaForeignJobManagement; typeDefinitionBrowseName: string }
+            | { kind: "skip" }
+        const results: JobCandidateResult[] = await mapWithConcurrency(this._blockCandidateRefs, config.discoveryInnerConcurrency, async (ref): Promise<JobCandidateResult> => {
             const match = await this.resolver.match(ref.nodeId, JOB_MANAGEMENT_TYPE_REFS)
             if (match.ref !== undefined) {
                 const jobs = new UaJobManagement(this.session, this.resolver, ref, match)
                 await jobs.initialize()
-                this.jobs.set(ref.nodeId, jobs)
-                this._relatedNodeIds.add(ref.nodeId)
-                jobs._relatedNodeIds.forEach((nodeId) => this._relatedNodeIds.add(nodeId))
-                jobs._relatedVariableNodeIds.forEach((nodeId) => this._relatedVariableNodeIds.add(nodeId))
-                continue
+                return { kind: "jobs", jobs }
             }
-            if (!JOB_MANAGEMENT_CANDIDATE_NAMES.includes(ref.browseName)) continue
+            if (!JOB_MANAGEMENT_CANDIDATE_NAMES.includes(ref.browseName)) return { kind: "skip" }
             const entry = new UaForeignJobManagement(
                 this.session,
                 this.resolver,
@@ -501,10 +589,21 @@ export class UaMachineryMachine {
                 `BrowseName is one of the OPC 40001-3 instance names but the TypeDefinition chain does not reach the JobManagementType of namespace '${NAMESPACES.jobs}'`,
             )
             await entry.initialize()
-            this.foreignJobs.set(ref.nodeId, entry)
-            entry._relatedNodeIds.forEach((nodeId) => this._relatedNodeIds.add(nodeId))
-            log.debug(`OPC UA Client: machine '${this.nodeId}' foreign job candidate '${ref.nodeId}' TypeDefinition='${match.typeDefinition?.browseName ?? "?"}'`)
-        }
+            return { kind: "foreign", entry, typeDefinitionBrowseName: match.typeDefinition?.browseName ?? "?" }
+        })
+        this._blockCandidateRefs.forEach((ref, index) => {
+            const result = results[index]
+            if (result.kind === "jobs") {
+                this.jobs.set(ref.nodeId, result.jobs)
+                this._relatedNodeIds.add(ref.nodeId)
+                result.jobs._relatedNodeIds.forEach((nodeId) => this._relatedNodeIds.add(nodeId))
+                result.jobs._relatedVariableNodeIds.forEach((nodeId) => this._relatedVariableNodeIds.add(nodeId))
+            } else if (result.kind === "foreign") {
+                this.foreignJobs.set(ref.nodeId, result.entry)
+                result.entry._relatedNodeIds.forEach((nodeId) => this._relatedNodeIds.add(nodeId))
+                log.debug(`OPC UA Client: machine '${this.nodeId}' foreign job candidate '${ref.nodeId}' TypeDefinition='${result.typeDefinitionBrowseName}'`)
+            }
+        })
     }
 
     /* Count of modelled JobManagement AddIns, foreign candidates under 'foreign:jobs'. */

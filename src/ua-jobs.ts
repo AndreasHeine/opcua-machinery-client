@@ -5,7 +5,8 @@ import {
     NodeClass,
     ReferenceTypeIds,
 } from "node-opcua";
-import { log } from "./config";
+import { config, log } from "./config";
+import { mapWithConcurrency } from "./ua-concurrency";
 import { browseChildByBrowseName, browseComponents, browseOrganized, browseProperties, isMethodNode, isObjectNode, isVariableNode, UaRef } from "./ua-browse";
 import { normalizeValue, readAttributeOfMany, readAttributes } from "./ua-read";
 import { CORE_TYPES, TypeRef } from "./ua-spec";
@@ -172,8 +173,12 @@ export class UaJobOrderContainer {
     }
 
     async initialize() {
-        const components = await browseComponents(this.session, this.ref.nodeId)
-        const properties = await browseProperties(this.session, this.ref.nodeId)
+        const startedAt = Date.now()
+        /* The two browses are independent - run them concurrently. */
+        const [components, properties] = await Promise.all([
+            browseComponents(this.session, this.ref.nodeId),
+            browseProperties(this.session, this.ref.nodeId),
+        ])
         const childrenById = new Map<string, UaRef>()
         for (const child of [...components, ...properties]) {
             if (!childrenById.has(child.nodeId)) childrenById.set(child.nodeId, child)
@@ -216,8 +221,10 @@ export class UaJobOrderContainer {
             this.currentState = currentState.value === null || currentState.value === undefined ? null : `${currentState.value}`
             this.currentStateStatusCode = currentState.statusCode
         }
+        const membersTookMs = Date.now() - startedAt
 
         /* state / transition Objects, when the server puts them on the instance */
+        const statesStartedAt = Date.now()
         for (const childRef of Array.from(childrenById.values()).filter((child) => isObjectNode(child.nodeClass))) {
             this._relatedNodeIds.add(childRef.nodeId)
             const childMatch = await this.resolver.match(childRef.nodeId, [CORE_TYPES.stateType, CORE_TYPES.transitionType])
@@ -236,8 +243,16 @@ export class UaJobOrderContainer {
             }
         }
 
-        /* Methods: presence + InputArguments / OutputArguments declarations (OPC 10000-3), never called */
-        for (const childRef of Array.from(childrenById.values()).filter((child) => isMethodNode(child.nodeClass))) {
+        const statesTookMs = Date.now() - statesStartedAt
+
+        /*
+         * Methods: presence + InputArguments / OutputArguments declarations (OPC 10000-3), never called.
+         * Each method costs four round trips (two property browses + two value reads) serially, so the
+         * methods load concurrently (bounded) and each method's Input/Output lookups run in parallel;
+         * results are inserted in method order to keep output.json stable.
+         */
+        const methodRefs = Array.from(childrenById.values()).filter((child) => isMethodNode(child.nodeClass))
+        const methodReports = await mapWithConcurrency(methodRefs, config.discoveryInnerConcurrency, async (childRef) => {
             this._relatedNodeIds.add(childRef.nodeId)
             const specEntry = this.declaration.methods.find((method) => method.browseName === childRef.browseName)
             if (specEntry === undefined) {
@@ -253,21 +268,27 @@ export class UaJobOrderContainer {
                 outputArgs: null,
                 note: "Method availability reported only - this client is read-only and never calls Methods",
             }
-            const inputArgsRef = await browseChildByBrowseName(this.session, childRef.nodeId, "InputArguments", ReferenceTypeIds.HasProperty)
-            if (inputArgsRef !== null) {
-                const decoded = (await readAttributes(this.session, inputArgsRef.nodeId, [AttributeIds.Value]))[0]
-                method.inputArgs = decoded.value
+            const [inputArgsRef, outputArgsRef] = await Promise.all([
+                browseChildByBrowseName(this.session, childRef.nodeId, "InputArguments", ReferenceTypeIds.HasProperty),
+                browseChildByBrowseName(this.session, childRef.nodeId, "OutputArguments", ReferenceTypeIds.HasProperty),
+            ])
+            const [inputDecoded, outputDecoded] = await Promise.all([
+                inputArgsRef === null ? null : readAttributes(this.session, inputArgsRef.nodeId, [AttributeIds.Value]),
+                outputArgsRef === null ? null : readAttributes(this.session, outputArgsRef.nodeId, [AttributeIds.Value]),
+            ])
+            if (inputArgsRef !== null && inputDecoded !== null) {
+                method.inputArgs = inputDecoded[0].value
                 this._relatedNodeIds.add(inputArgsRef.nodeId)
             }
-            const outputArgsRef = await browseChildByBrowseName(this.session, childRef.nodeId, "OutputArguments", ReferenceTypeIds.HasProperty)
-            if (outputArgsRef !== null) {
-                const decoded = (await readAttributes(this.session, outputArgsRef.nodeId, [AttributeIds.Value]))[0]
-                method.outputArgs = decoded.value
+            if (outputArgsRef !== null && outputDecoded !== null) {
+                method.outputArgs = outputDecoded[0].value
                 this._relatedNodeIds.add(outputArgsRef.nodeId)
             }
-            this.methods.set(childRef.nodeId, method)
-        }
+            return method
+        })
+        for (const method of methodReports) this.methods.set(method.nodeId, method)
 
+        log.debug(`UaJobOrderContainer: '${this.ref.browseName}' [${this.ref.nodeId}] load took members ${membersTookMs}ms, states ${statesTookMs}ms, methods ${Date.now() - statesStartedAt - statesTookMs}ms`)
         if (!this.specMatch) {
             log.debug(`UaJobOrderContainer: '${this.ref.browseName}' [${this.ref.nodeId}] is expected to be a '${this.declaration.typeRef.browseName}' but its chain is '${UaTypeResolver.formatChain(this.match.chain)}' - reported as foreign`)
         }
@@ -391,26 +412,40 @@ export class UaJobManagement {
     }
 
     async initialize() {
-        const components = await browseComponents(this.session, this.ref.nodeId)
-        const properties = await browseProperties(this.session, this.ref.nodeId)
+        const [components, properties] = await Promise.all([
+            browseComponents(this.session, this.ref.nodeId),
+            browseProperties(this.session, this.ref.nodeId),
+        ])
 
-        for (const childRef of components) {
-            const specEntry = JOB_MANAGEMENT_CHILDREN.find((entry) => entry.browseName === childRef.browseName)
-            if (specEntry === undefined || !isObjectNode(childRef.nodeClass)) continue
-            const childMatch = await this.resolver.match(childRef.nodeId, [specEntry.typeRef])
-            const container = new UaJobOrderContainer(this.session, this.resolver, childRef, specEntry.browseName === "JobOrderControl" ? controlDeclaration() : resultsDeclaration(), childMatch)
-            await container.initialize()
+        /*
+         * The two ISA-95 containers are the heavy part (each browses its members and loads the method
+         * argument declarations) and are independent of each other and of the AddIn-level property
+         * batch - run all three concurrently.
+         */
+        const containerTasks = components
+            .filter((childRef) => isObjectNode(childRef.nodeClass) && JOB_MANAGEMENT_CHILDREN.some((entry) => entry.browseName === childRef.browseName))
+            .map(async (childRef) => {
+                const specEntry = JOB_MANAGEMENT_CHILDREN.find((entry) => entry.browseName === childRef.browseName)!
+                const childMatch = await this.resolver.match(childRef.nodeId, [specEntry.typeRef])
+                const container = new UaJobOrderContainer(this.session, this.resolver, childRef, specEntry.browseName === "JobOrderControl" ? controlDeclaration() : resultsDeclaration(), childMatch)
+                await container.initialize()
+                return { specEntry, container }
+            })
+        const propertyValuesTask = (async () => {
+            const declaredProperties = properties.filter((child) => JOB_MANAGEMENT_PROPERTIES.some((entry) => entry.browseName === child.browseName) && isVariableNode(child.nodeClass))
+            const values = await readAttributeOfMany(this.session, declaredProperties.map((child) => child.nodeId))
+            return { declaredProperties, values }
+        })()
+        const [containers, propertyData] = await Promise.all([Promise.all(containerTasks), propertyValuesTask])
+        for (const { specEntry, container } of containers) {
             container._relatedNodeIds.forEach((nodeId) => this._relatedNodeIds.add(nodeId))
             container._relatedVariableNodeIds.forEach((nodeId) => this._relatedVariableNodeIds.add(nodeId))
             if (specEntry.browseName === "JobOrderControl") this.control = container
             else this.results = container
         }
-
-        const declaredProperties = properties.filter((child) => JOB_MANAGEMENT_PROPERTIES.some((entry) => entry.browseName === child.browseName) && isVariableNode(child.nodeClass))
-        const propertyValues = await readAttributeOfMany(this.session, declaredProperties.map((child) => child.nodeId))
-        for (let index = 0; index < declaredProperties.length; index++) {
-            const child = declaredProperties[index]
-            const decoded = propertyValues[index]
+        for (let index = 0; index < propertyData.declaredProperties.length; index++) {
+            const child = propertyData.declaredProperties[index]
+            const decoded = propertyData.values[index]
             const specEntry = JOB_MANAGEMENT_PROPERTIES.find((entry) => entry.browseName === child.browseName)!
             this._relatedNodeIds.add(child.nodeId)
             this.properties.set(child.browseName, {
@@ -488,11 +523,11 @@ export class UaForeignJobManagement {
     }
 
     async initialize() {
-        const childRefs = [
-            ...await browseComponents(this.session, this.ref.nodeId),
-            ...await browseOrganized(this.session, this.ref.nodeId),
-        ]
-        for (const childRef of childRefs) {
+        const [componentChildren, organizedChildren] = await Promise.all([
+            browseComponents(this.session, this.ref.nodeId),
+            browseOrganized(this.session, this.ref.nodeId),
+        ])
+        for (const childRef of [...componentChildren, ...organizedChildren]) {
             this.children.push({
                 nodeId: childRef.nodeId,
                 browseName: childRef.browseName,

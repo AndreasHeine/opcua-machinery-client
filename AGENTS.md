@@ -22,7 +22,13 @@ feature `Coverage` report), and serves a read-only Express API including `GET /c
 - `src/main.ts` — only entrypoint: builds `OpcUaDeviceProxyClass`, starts the HTTP server,
   installs SIGINT/SIGTERM shutdown.
 - `src/ua-device.ts` — owns connection, session, one shared subscription, server-status/limits
-  reads, machine discovery, the 10s `output.json` refresh and the 60s `runRescan()` re-scan. The
+  reads, machine discovery, the 10s `output.json` refresh and the 60s `runRescan()` re-scan. Machine
+  discovery runs through `discoverMachines()`, which loads machines concurrently (bounded by
+  `DISCOVERY_CONCURRENCY`, default 4) via `mapWithConcurrency()` from `src/ua-concurrency.ts` but
+  inserts them into `this.machines` in folder order — `output.json` machine order must stay
+  deterministic, so never insert into the map from inside the concurrent task.
+  `discoverSingleMachine()` returns the model (or null) instead of inserting; all three callers
+  (`discoverFoundMachines()`, `runRescan()`, `reinitializeMachine()`) own the insertion. The
   subscription's `changed` handler routes each DataChange to exactly one model via `_relatedNodeIdMap`
   (server Status/ServiceLevel ids special-cased); model change events run through the
   `drainChangeEvents()` queue → `processGeneralModelChangeEvent()` / `processSemanticChangeEvent()` →
@@ -48,13 +54,16 @@ feature `Coverage` report), and serves a read-only Express API including `GET /c
   (40001-2 tables), `src/ua-spec-jobs.ts` (40001-3 §8 + OPC 10031-4 member/method tables, used by the
   Phase 4 job model).
 - Shared OPC UA layers used by the models: `src/ua-types.ts` (`UaTypeResolver`: cached
-  `HasTypeDefinition` + inverse `HasSubtype` chain, `specNodeId()`, `match()`, `chainOf()`,
+  `HasTypeDefinition` + inverse `HasSubtype` chain — the caches hold in-flight *promises*, so
+  concurrent discovery shares one request per type; a rejection evicts the entry so a transient
+  failure never poisons the cache — `specNodeId()`, `match()`, `chainOf()`,
   `chainOfNode()`, `namespaceIndexOf()`, `formatChain()`), `src/ua-browse.ts` (`UaRef` with canonical
   NodeId strings, continuation-aware `browseChildren`, `browseComponents/Properties/AddIns/Organized/
   HierarchicalChildren`, `browseChildByBrowseName`), `src/ua-read.ts` (`readAttributes`,
   `readAttributeOfMany`, `readValue`, `normalizeValue`, `decodeRange`, `decodeEUInformation`,
-  `decodeEnumValues`). The resolver is created in `ua-device.initialize()` right after the
-  NamespaceArray read and passed into every model.
+  `decodeEnumValues`), `src/ua-concurrency.ts` (`mapWithConcurrency`: bounded worker pool that
+  resolves results in INPUT order). The resolver is created in `ua-device.initialize()` right after
+  the NamespaceArray read and passed into every model.
 - `src/ua-helper.ts` — NodeId <-> string conversion and status-code acceptance.
 - `src/ua-coverage.ts` — Phase 6 coverage report (`buildCoverageReport()`): pure aggregation over the
   public model API for every `FEATURES` id in `ua-spec.ts` — per-feature found / machines / missing /
@@ -68,6 +77,20 @@ feature `Coverage` report), and serves a read-only Express API including `GET /c
   `%3D`). Reads the in-memory summary via a getter callback; it does not read `output.json`.
 
 ## Gotchas that will bite you
+- **The discovery tail is server-side, not client-side.** With parallel discovery the remaining
+  wall time of the initial scan against `opcua.umati.app` is dominated by a few slow server
+  answers (measured: one ~6.8s batch read of the ns=48 EnergyMeasurementType variables, ~3.7s
+  reads of the ISA-95 `JobOrderList` / `JobOrderResponseList` / member batch on the JobManagement
+  machine) plus first walks of spec type chains, which are shared across machines through the
+  resolver's in-flight cache (two machines' phases finish in identical milliseconds because they
+  wait on one shared walk). `UA_TRACE_REQUESTS_MS=300` shows exactly this. Do not add more
+  client-side parallelism before re-running the trace - the requests are already overlapped.
+- **Concurrent discovery keeps output order deterministic.** `mapWithConcurrency()` (ua-concurrency.ts)
+  resolves results in INPUT order; every parallel load path (machines in `ua-device.ts`, blocks /
+  foreign monitoring / ProcessValues / job candidates in `ua-machine.ts`, job methods in `ua-jobs.ts`)
+  collects the results first and inserts them into its model map afterwards in input order, because
+  Map insertion order is the array order in `output.json` / the REST API. Never insert into a model
+  map from inside the concurrent task, and never "simplify" an ordered insert back into the loop.
 - **NodeId identity is a canonical string** (`ns=<index>;i=<n>`) produced by
   `makeNodeIdStringFromExpandedNodeId()` (it accepts `NodeId | ExpandedNodeId`, because
   `ReferenceDescription.referenceTypeId` is typed as `NodeId`). Those strings key `machines`,
@@ -192,7 +215,10 @@ feature `Coverage` report), and serves a read-only Express API including `GET /c
 - All runtime config is env-driven via `src/config.ts` (`OPCUA_ENDPOINT`, `PORT`, `OUTPUT_FILE`,
   `REFRESH_INTERVAL_MS`, `RESCAN_INTERVAL_MS`, `PUBLISHING_INTERVAL_MS`, `SAMPLING_INTERVAL_MS`,
   `SUBSCRIPTION_SLACK`, `MAX_MONITORED_ITEMS_PER_REQUEST`, `INIT_RETRY_DELAY_MS`,
-  `MODEL_CHANGE_RESCAN_DEBOUNCE_MS`, `LOG_LEVEL`,
+  `MODEL_CHANGE_RESCAN_DEBOUNCE_MS`, `DISCOVERY_CONCURRENCY`, `LOG_LEVEL`,
+  `UA_TRACE_REQUESTS_MS` (opt-in per-request latency trace; wraps `session.browse` /
+  `session.read` right after session creation and logs every call above the threshold — the first
+  tool to use when discovery feels slow, it separates client-side waits from slow server answers),
   optional `OPCUA_USERNAME` / `OPCUA_PASSWORD`). Default endpoint:
   `opc.tcp://opcua.umati.app:4843` (the public umati demo). No dotenv is loaded.
 - Identity defaults to `UserTokenType.Anonymous` with no security policy or client certificate.

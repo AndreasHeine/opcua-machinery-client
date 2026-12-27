@@ -57,11 +57,13 @@ export class UaForeignMonitoringType {
     }
 
     async initialize() {
-        const childRefs = [
-            ...await browseComponents(this.session, this.ref.nodeId),
-            ...await browseProperties(this.session, this.ref.nodeId),
-            ...await browseOrganized(this.session, this.ref.nodeId),
-        ]
+        /* The three browses are independent - run them concurrently. */
+        const [componentChildren, propertyChildren, organizedChildren] = await Promise.all([
+            browseComponents(this.session, this.ref.nodeId),
+            browseProperties(this.session, this.ref.nodeId),
+            browseOrganized(this.session, this.ref.nodeId),
+        ])
+        const childRefs = [...componentChildren, ...propertyChildren, ...organizedChildren]
         const variableRefs = childRefs.filter((child) => isVariableNode(child.nodeClass))
         const values = await readAttributeOfMany(this.session, variableRefs.map((child) => child.nodeId))
         const valueByNodeId = new Map<string, { value: any; statusCode: string }>()
