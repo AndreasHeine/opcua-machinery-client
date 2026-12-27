@@ -782,18 +782,31 @@ async function doRefresh() {
     if (server.status === "fulfilled" && (server.value === null || typeof server.value === "object")) state.server = server.value;
     else errors.push(server.status === "rejected" ? `/server: ${String(server.reason)}` : "/server: invalid response");
     if (!errors.length) state.lastFetch = new Date();
-    elements.errors.hidden = errors.length === 0;
-    elements.errors.textContent = errors.length ? `Some data could not be refreshed. Previously fetched data may be stale.\n${errors.join("\n")}` : "";
-    if (state.machines) {
-        observeSnapshot(state.machines, state.server, Date.now());
-        renderMachines();
-        renderAlarms();
-        renderEvents();
-    } else {
-        elements.message.textContent = "Machines could not be loaded.";
+    const showErrors = () => {
+        elements.errors.hidden = errors.length === 0;
+        elements.errors.textContent = errors.length ? `Some data could not be refreshed. Previously fetched data may be stale.\n${errors.join("\n")}` : "";
+    };
+    showErrors();
+    try {
+        if (state.machines) {
+            observeSnapshot(state.machines, state.server, Date.now());
+            renderMachines();
+            renderAlarms();
+            renderEvents();
+        } else {
+            elements.message.textContent = "Machines could not be loaded.";
+        }
+        if (elements.dialog.open) renderDetail();
+        renderServer();
+    } catch (renderError) {
+        /*
+         * A render throw must not become an unhandled rejection in the browser console every 10s -
+         * the polling chain reschedules via .finally either way. Surface it in the error banner.
+         */
+        console.error("dashboard: render failed", renderError);
+        errors.push(`render: ${String(renderError)}`);
+        showErrors();
     }
-    if (elements.dialog.open) renderDetail();
-    renderServer();
 }
 
 /* Single polling chain: refresh() reuses an in-flight run and always reschedules once. */
