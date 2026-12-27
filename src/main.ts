@@ -59,7 +59,8 @@ const httpServer = startHttpServer(() => UaDevice.summery, config.port)
     "unhandledRejection"
 ].forEach(event => {
     process.on(event, (...args: any[]) => {
-        log.error(`Something went wrong fix your application :P \n`, args)
+        /* neutral wording for a reference demo; console.error prints Error stacks from args */
+        log.error(`OPC-UA-Client: fatal '${event}' - exiting`, args)
         process.exit(1)
     })
 })
